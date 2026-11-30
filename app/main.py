@@ -119,3 +119,14 @@ def IndexPage(request: Request):
 @Application.get("/login", response_class=HTMLResponse)
 def LoginPage(request: Request):
     return RenderPage(request, "login.html")
+
+
+
+@Application.get("/consent", response_class=HTMLResponse)
+def ConsentPage(request: Request):
+    return RenderPage(request, "consent.html", "CONSENT")
+
+
+@Application.get("/submit", response_class=HTMLResponse)
+def SubmitPage(request: Request):
+    return RenderPage(request, "submit.html", "SUBMIT")
