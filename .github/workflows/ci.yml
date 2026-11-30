@@ -16,9 +16,11 @@ jobs:
           python-version: "3.12"
       - name: Install dependencies
         run: python -m pip install -r requirements.txt
-      - name: Tests
-        run: python -m pytest -q tests/
+      - name: Tests with coverage
+        run: python -m pytest -q --cov=app --cov-report=term tests/
       - name: Static security scan
         run: bandit -q -r app/
       - name: Dependency vulnerability scan
         run: pip-audit -r requirements.txt
+      - name: Evaluation (coverage, FP/FN, latency, audit chain)
+        run: python scripts/run_eval.py
