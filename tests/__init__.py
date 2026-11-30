@@ -1,0 +1,2 @@
+"""ConsentGuard test suite."""
+

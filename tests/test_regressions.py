@@ -1,0 +1,145 @@
+"""
+Regression tests for every bug in BUG_LIST.md.
+
+Each test asserts the CORRECT behaviour. While a bug is open its test is marked
+xfail(strict=True); the marker is removed in the phase that fixes it. Because the
+markers are strict, a test that starts passing early also fails the run, so no fix goes unnoticed.
+"""
+
+import io
+import json
+import os
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+import pytest
+
+from app import config
+from app.repo.audit import RecordAuditEvent, VerifyAuditChain
+from app.repo.database import InitializeDatabase
+from tests.conftest import LoginAs
+
+RepoRoot = Path(__file__).resolve().parent.parent
+
+
+def Open(BugId):
+    """Marks a test as a known open bug."""
+    return pytest.mark.xfail(strict=True, reason=f"{BugId} not fixed yet")
+
+
+# ---------------------------------------------------------------- Phase 1: critical
+
+
+def test_C2_LoginUsernameWithHtmlIsRejected(FreshClient):
+    Response = FreshClient.post("/api/auth/login", json={"Username": "<img src=x onerror=alert(1)>", "Password": "whatever1"})
+    assert Response.status_code == 422
+
+
+def test_C3_ConcurrentAuditWritesKeepTheChainValid(tmp_path):
+    DbPath = str(tmp_path / "race.db")
+    InitializeDatabase(DbPath)
+    StartTogether = threading.Barrier(8)
+    Errors = []
+
+    def Writer(WorkerId):
+        StartTogether.wait()
+        for Index in range(25):
+            try:
+                RecordAuditEvent("worker", "Operator", "RACE_TEST", "ALLOW", {"Worker": WorkerId, "Index": Index}, PathToDb=DbPath)
+            except Exception as Error:  # noqa: BLE001 - any failure is a test failure
+                Errors.append(Error)
+
+    Threads = [threading.Thread(target=Writer, args=(WorkerId,)) for WorkerId in range(8)]
+    for ThreadItem in Threads:
+        ThreadItem.start()
+    for ThreadItem in Threads:
+        ThreadItem.join()
+
+    assert Errors == []
+    Result = VerifyAuditChain(DbPath)
+    assert Result["IsValid"] is True, Result
+    assert Result["TotalEntries"] == 200
+
+
+# ---------------------------------------------------------------- Phase 2: security controls
+
+
+def test_H4_AppRefusesToStartWithoutSecretKeys(tmp_path):
+    Env = {Key: Value for Key, Value in os.environ.items() if Key not in ("FIELD_ENCRYPTION_KEY", "PSEUDONYM_KEY")}
+    Env["CONSENTGUARD_ENV_FILE"] = str(tmp_path / "missing.env")
+    Env["PYTHONPATH"] = str(RepoRoot)
+    Result = subprocess.run([sys.executable, "-c", "import app.config"], cwd=str(tmp_path), env=Env, capture_output=True, text=True)
+    assert Result.returncode != 0
+    assert "FIELD_ENCRYPTION_KEY" in (Result.stderr + Result.stdout)
+
+
+def test_H4_EnvExampleUsesTheSameNamesAsConfig():
+    ExampleKeys = {
+        Line.split("=", 1)[0].strip()
+        for Line in (RepoRoot / ".env.example").read_text(encoding="utf-8").splitlines()
+        if "=" in Line and not Line.strip().startswith("#")
+    }
+    assert ExampleKeys <= set(config.AppSettings.model_fields)
+
+
+# The .env a teammate copied from the first commit's .env.example (keys as published there)
+LegacyEnvText = (
+    "APP_ENV=development\nSECRET_KEY=replace-with-a-random-32-byte-hex-secret-for-sessions\n"
+    "FIELD_ENCRYPTION_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n"
+    "HMAC_PSEUDONYMIZATION_KEY=fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210\n"
+    "DATABASE_URL=sqlite:///./consentguard.db\nK_ANONYMITY_THRESHOLD=3\n"
+)
+
+
+def RunConfigImport(tmp_path, EnvText):
+    EnvFile = tmp_path / "test.env"
+    EnvFile.write_text(EnvText, encoding="utf-8")
+    Env = {Key: Value for Key, Value in os.environ.items() if Key not in ("FIELD_ENCRYPTION_KEY", "PSEUDONYM_KEY")}
+    Env.update(CONSENTGUARD_ENV_FILE=str(EnvFile), PYTHONPATH=str(RepoRoot))
+    return subprocess.run([sys.executable, "-c", "import app.config"], cwd=str(tmp_path), env=Env, capture_output=True, text=True)
+
+
+def test_H4_LegacyEnvFileGetsAClearExplanation(tmp_path):
+    Result = RunConfigImport(tmp_path, LegacyEnvText)
+    assert Result.returncode != 0
+    assert "copied from the old .env.example" in Result.stderr
+    assert "HMAC_PSEUDONYMIZATION_KEY -> PSEUDONYM_KEY" in Result.stderr
+
+
+def test_H4_KeysPublishedInTheRepositoryAreRejected(tmp_path):
+    Renamed = LegacyEnvText.replace("HMAC_PSEUDONYMIZATION_KEY", "PSEUDONYM_KEY")
+    Result = RunConfigImport(tmp_path, Renamed)
+    assert Result.returncode != 0
+    assert "published in the repository" in Result.stderr
+
+
+@pytest.fixture
+def EnvGenerator(tmp_path, monkeypatch):
+    from scripts import generate_env
+    monkeypatch.setattr(generate_env, "TargetFile", tmp_path / ".env")
+    monkeypatch.setattr(generate_env, "BackupFile", tmp_path / ".env.old")
+    monkeypatch.setattr(generate_env, "ExampleFile", RepoRoot / ".env.example")
+    monkeypatch.setattr(sys, "argv", ["generate_env.py"])
+    return generate_env
+
+
+def test_H4_GeneratorReplacesLegacyEnvAndKeepsABackup(EnvGenerator):
+    from app.envcheck import KeyProblems, ReadEnvFile
+    EnvGenerator.TargetFile.write_text(LegacyEnvText, encoding="utf-8")
+    EnvGenerator.Main()
+    assert EnvGenerator.BackupFile.read_text(encoding="utf-8") == LegacyEnvText
+    assert KeyProblems(ReadEnvFile(EnvGenerator.TargetFile)) == []
+
+
+def test_H4_GeneratorKeepsAValidEnv(EnvGenerator):
+    EnvGenerator.Main()
+    First = EnvGenerator.TargetFile.read_text(encoding="utf-8")
+    EnvGenerator.Main()
+    assert EnvGenerator.TargetFile.read_text(encoding="utf-8") == First
+    assert not EnvGenerator.BackupFile.exists()
+
+
+def test_L6_DefaultDatabaseLivesInsideTheRepository():
+    assert config.BaseDirectory == RepoRoot
