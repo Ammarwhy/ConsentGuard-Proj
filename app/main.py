@@ -134,3 +134,8 @@ def ConsentPage(request: Request):
 @Application.get("/submit", response_class=HTMLResponse)
 def SubmitPage(request: Request):
     return RenderPage(request, "submit.html", "SUBMIT")
+
+
+@Application.get("/audit", response_class=HTMLResponse)
+def AuditPage(request: Request):
+    return RenderPage(request, "audit.html", "AUDIT")

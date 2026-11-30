@@ -60,6 +60,16 @@ def test_C2_LoginUsernameWithHtmlIsRejected(FreshClient):
     assert Response.status_code == 422
 
 
+def test_C2_UiEscapesServerDataBeforeInsertingHtml(FreshClient):
+    LoginAs(FreshClient, "admin")
+    for Page in ("/audit", "/dashboard", "/submit"):
+        Html = FreshClient.get(Page).text
+        assert "${Item.ActorUsername}" not in Html
+        assert "${Item.ZipCode}" not in Html
+        assert "${Detail.Reason" not in Html
+    assert "function EscapeHtml" in FreshClient.get("/").text
+
+
 def test_C3_ConcurrentAuditWritesKeepTheChainValid(tmp_path):
     DbPath = str(tmp_path / "race.db")
     InitializeDatabase(DbPath)
@@ -336,3 +346,8 @@ def test_M10_SanitizedReportDownloadsAsCsv(FreshClient):
     assert Response.headers["content-type"].startswith("text/csv")
     assert "attachment" in Response.headers["content-disposition"]
     assert Response.text.splitlines()[0].startswith("SubmissionId,PseudonymId")
+
+
+def test_L4_AppUsesLifespanInsteadOfDeprecatedStartupEvent():
+    from app.main import Application
+    assert not Application.router.on_startup
