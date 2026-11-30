@@ -2,7 +2,7 @@
 FastAPI routes (the API / interface layer).
 
 Routes only deal with HTTP: request validation (pydantic schemas), authorization (RequirePermission),
-rate limits and responses. Data access lives in app/repo.
+rate limits and responses. The security rules live in app/engine and data access in app/repo.
 
 Every database access goes through DbSession, which always closes the connection and rolls back on
 errors, so a failed request can never leave the database locked (bug C1). Audit events are recorded
@@ -21,12 +21,16 @@ from app.api.dependencies import (
     RequirePermission,
     SessionCookieName,
 )
-from app.api.ratelimit import ApiLimiter, LoginLimit
+from app.api.ratelimit import ApiLimiter, LoginLimit, SensitiveLimit
 from app.api.schemas import (
     ConfigUpdateRequest,
+    ConsentAgreementRequest,
+    ConsentVersionCreateRequest,
+    ConsentWithdrawalRequest,
     UserLoginRequest,
 )
 from app.config import Settings
+from app.engine.crypto import GeneratePseudonym
 from app.repo.audit import RecordAuditEvent, VerifyAuditChain
 from app.repo.auth import (
     ClearFailedLogins,
@@ -113,7 +117,117 @@ def GetCurrentActiveUser(ActiveUser=Depends(RequireAuthenticatedUser)):
     return {"User": ActiveUser}
 
 
-# 2. AUDIT LOG & INTEGRITY VERIFICATION (FR-7)
+# 2. CONSENT MANAGEMENT (FR-1)
+
+@ApiRouter.get("/consent/versions")
+def ListConsentVersions(ActiveUser=Depends(RequirePermission("VIEW"))):
+    """Lists the consent documents subjects can agree to."""
+    with DbSession() as Connection:
+        Rows = Connection.execute(
+            "SELECT VersionId, Title, ContentText, CreatedAt FROM ConsentVersions ORDER BY CreatedAt, VersionId"
+        ).fetchall()
+    return {"Versions": [dict(Row) for Row in Rows]}
+
+
+@ApiRouter.post("/consent/versions")
+def CreateConsentVersion(VersionData: ConsentVersionCreateRequest, ActiveUser=Depends(RequirePermission("CONFIG"))):
+    """Publishes a new consent document version. Existing versions are never edited."""
+    with DbSession(Immediate=True) as Connection:
+        Exists = Connection.execute("SELECT 1 FROM ConsentVersions WHERE VersionId = ?", (VersionData.VersionId,)).fetchone()
+        if not Exists:
+            Connection.execute(
+                "INSERT INTO ConsentVersions (VersionId, Title, ContentText, CreatedAt) VALUES (?, ?, ?, ?)",
+                (VersionData.VersionId, VersionData.Title, VersionData.ContentText, UtcNow())
+            )
+
+    Audit(ActiveUser, "CONSENT_VERSION_REJECTED" if Exists else "CONSENT_VERSION_CREATED",
+          "DENY" if Exists else "ALLOW", {"VersionId": VersionData.VersionId, "Title": VersionData.Title})
+    if Exists:
+        Fail(status.HTTP_409_CONFLICT, "ERR_VERSION_EXISTS", f"Consent version '{VersionData.VersionId}' already exists.")
+    return {"Message": "Consent version created", "VersionId": VersionData.VersionId}
+
+
+@ApiRouter.post("/consent/agree")
+@ApiLimiter.limit(SensitiveLimit)
+def RecordSubjectConsent(request: Request, ConsentData: ConsentAgreementRequest, ActiveUser=Depends(RequirePermission("CONSENT"))):
+    """
+    Records consent for one subject, purpose and document version.
+    - unknown version             -> 400 ERR_CONSENT_VERSION
+    - same version already active -> 409 ERR_CONSENT_EXISTS
+    - different version active    -> the old consent becomes SUPERSEDED and the new one is ACTIVE
+    """
+    Pseudonym = GeneratePseudonym(ConsentData.SubjectId)
+    Outcome = "RECORDED"
+    SupersededVersion = None
+
+    # One locked transaction, so two simultaneous requests cannot both create an ACTIVE consent
+    with DbSession(Immediate=True) as Connection:
+        VersionRow = Connection.execute(
+            "SELECT VersionId FROM ConsentVersions WHERE VersionId = ?", (ConsentData.ConsentVersion,)
+        ).fetchone()
+        # Newest ACTIVE consent for this subject and purpose (legacy data may hold more than one)
+        ActiveRow = Connection.execute(
+            "SELECT ConsentRecordId, ConsentVersion FROM Consents WHERE SubjectId = ? AND Purpose = ? AND Status = 'ACTIVE' "
+            "ORDER BY ConsentRecordId DESC LIMIT 1",
+            (ConsentData.SubjectId, ConsentData.Purpose)
+        ).fetchone()
+
+        if not VersionRow:
+            Outcome = "BAD_VERSION"
+        elif ActiveRow and ActiveRow["ConsentVersion"] == ConsentData.ConsentVersion:
+            Outcome = "ALREADY_ACTIVE"
+        else:
+            if ActiveRow:
+                SupersededVersion = ActiveRow["ConsentVersion"]
+                Connection.execute(
+                    "UPDATE Consents SET Status = 'SUPERSEDED' WHERE SubjectId = ? AND Purpose = ? AND Status = 'ACTIVE'",
+                    (ConsentData.SubjectId, ConsentData.Purpose)
+                )
+            Connection.execute("""
+                INSERT INTO Consents (SubjectId, ConsentVersion, Purpose, Status, ConsentedAt, WithdrawnAt)
+                VALUES (?, ?, ?, 'ACTIVE', ?, NULL)
+            """, (ConsentData.SubjectId, ConsentData.ConsentVersion, ConsentData.Purpose, UtcNow()))
+
+    if Outcome == "BAD_VERSION":
+        Audit(ActiveUser, "CONSENT_REJECTED", "DENY",
+              {"PseudonymId": Pseudonym, "Reason": "Unknown consent version", "ConsentVersion": ConsentData.ConsentVersion})
+        Fail(status.HTTP_400_BAD_REQUEST, "ERR_CONSENT_VERSION", f"Consent version '{ConsentData.ConsentVersion}' does not exist.")
+
+    if Outcome == "ALREADY_ACTIVE":
+        Audit(ActiveUser, "CONSENT_REJECTED", "DENY",
+              {"PseudonymId": Pseudonym, "Reason": "Consent already active", "Purpose": ConsentData.Purpose,
+               "ConsentVersion": ConsentData.ConsentVersion})
+        Fail(status.HTTP_409_CONFLICT, "ERR_CONSENT_EXISTS", "This subject already has active consent for this purpose and version.")
+
+    Audit(ActiveUser, "CONSENT_RECORDED", "ALLOW",
+          {"PseudonymId": Pseudonym, "Purpose": ConsentData.Purpose, "ConsentVersion": ConsentData.ConsentVersion,
+           "SupersededVersion": SupersededVersion})
+    return {"Message": "Consent recorded successfully", "PseudonymId": Pseudonym, "SupersededVersion": SupersededVersion}
+
+
+@ApiRouter.post("/consent/withdraw")
+@ApiLimiter.limit(SensitiveLimit)
+def WithdrawSubjectConsent(request: Request, WithdrawalData: ConsentWithdrawalRequest, ActiveUser=Depends(RequirePermission("CONSENT"))):
+    """Withdraws consent for a specific subject and purpose (T1)."""
+    with DbSession() as Connection:
+        RowsAffected = Connection.execute("""
+            UPDATE Consents
+            SET Status = 'WITHDRAWN', WithdrawnAt = ?
+            WHERE SubjectId = ? AND Purpose = ? AND Status = 'ACTIVE'
+        """, (UtcNow(), WithdrawalData.SubjectId, WithdrawalData.Purpose)).rowcount
+
+    Pseudonym = GeneratePseudonym(WithdrawalData.SubjectId)
+    Audit(ActiveUser, "CONSENT_WITHDRAWN" if RowsAffected else "CONSENT_WITHDRAW_NOT_FOUND",
+          "ALLOW" if RowsAffected else "DENY",
+          {"PseudonymId": Pseudonym, "Purpose": WithdrawalData.Purpose, "RowsUpdated": RowsAffected})
+
+    if not RowsAffected:
+        # Nothing was withdrawn: say so clearly instead of reporting success (bug M3)
+        Fail(status.HTTP_404_NOT_FOUND, "ERR_CONSENT_NOT_FOUND", "No active consent found for this subject and purpose.")
+    return {"Message": "Consent withdrawn successfully", "RowsUpdated": RowsAffected}
+
+
+# 3. AUDIT LOG & INTEGRITY VERIFICATION (FR-7)
 
 @ApiRouter.get("/audit/logs")
 def GetAuditLogs(ActiveUser=Depends(RequirePermission("AUDIT"))):
@@ -133,7 +247,7 @@ def VerifyAuditLogIntegrity(ActiveUser=Depends(RequirePermission("AUDIT"))):
     return VerificationResult
 
 
-# 3. SYSTEM CONFIGURATION
+# 4. SYSTEM CONFIGURATION
 
 @ApiRouter.get("/config")
 def GetSystemConfig(ActiveUser=Depends(RequirePermission("CONFIG"))):

@@ -31,6 +31,15 @@ def Open(BugId):
 
 # ---------------------------------------------------------------- Phase 1: critical
 
+def test_C1_InvalidConsentVersionIsRejectedAndDoesNotLockDatabase(FreshClient):
+    LoginAs(FreshClient, "operator")
+    Bad = FreshClient.post("/api/consent/agree", json={"SubjectId": "subject-901", "ConsentVersion": "v9", "Purpose": "survey-analysis"})
+    assert Bad.status_code == 400
+    assert Bad.json()["detail"]["ErrorCode"] == "ERR_CONSENT_VERSION"
+    # The database must still accept writes afterwards
+    Good = FreshClient.post("/api/consent/agree", json={"SubjectId": "subject-902", "ConsentVersion": "v1.0", "Purpose": "survey-analysis"})
+    assert Good.status_code == 200
+
 
 def test_C2_LoginUsernameWithHtmlIsRejected(FreshClient):
     Response = FreshClient.post("/api/auth/login", json={"Username": "<img src=x onerror=alert(1)>", "Password": "whatever1"})
@@ -66,10 +75,10 @@ def test_C3_ConcurrentAuditWritesKeepTheChainValid(tmp_path):
 # ---------------------------------------------------------------- Phase 2: security controls
 
 def test_H2_PostWithoutValidCsrfTokenIsRejected(FreshClient):
-    LoginAs(FreshClient, "admin")
+    LoginAs(FreshClient, "operator")
     Response = FreshClient.post(
-        "/api/config/update",
-        json={"KThreshold": 4},
+        "/api/consent/agree",
+        json={"SubjectId": "subject-903", "ConsentVersion": "v1.0", "Purpose": "survey-analysis"},
         headers={"X-CSRF-Token": "forged-token"},
     )
     assert Response.status_code == 403
@@ -166,3 +175,31 @@ def test_H4_GeneratorKeepsAValidEnv(EnvGenerator):
 
 def test_L6_DefaultDatabaseLivesInsideTheRepository():
     assert config.BaseDirectory == RepoRoot
+
+
+# ---------------------------------------------------------------- Phase 3: validation and consent integrity
+
+
+def test_M2_SecondActiveConsentForSameVersionIsRejected(FreshClient):
+    LoginAs(FreshClient, "operator")
+    Response = FreshClient.post("/api/consent/agree", json={"SubjectId": "subject-001", "ConsentVersion": "v1.0", "Purpose": "survey-analysis"})
+    assert Response.status_code == 409
+    assert Response.json()["detail"]["ErrorCode"] == "ERR_CONSENT_EXISTS"
+
+
+def test_M3_WithdrawingConsentThatDoesNotExistReturns404(FreshClient):
+    LoginAs(FreshClient, "operator")
+    Response = FreshClient.post("/api/consent/withdraw", json={"SubjectId": "nobody-here", "Purpose": "survey-analysis"})
+    assert Response.status_code == 404
+    assert Response.json()["detail"]["ErrorCode"] == "ERR_CONSENT_NOT_FOUND"
+
+
+def test_M6_ConsentVersionsCanBeListedAndAddedByAdmin(FreshClient):
+    LoginAs(FreshClient, "operator")
+    Listed = FreshClient.get("/api/consent/versions")
+    assert Listed.status_code == 200
+    assert "v1.0" in [Item["VersionId"] for Item in Listed.json()["Versions"]]
+    New = {"VersionId": "v3.0", "Title": "Updated terms", "ContentText": "Updated consent text."}
+    assert FreshClient.post("/api/consent/versions", json=New).status_code == 403
+    LoginAs(FreshClient, "admin")
+    assert FreshClient.post("/api/consent/versions", json=New).status_code == 200
