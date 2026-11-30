@@ -1,0 +1,263 @@
+{% extends "base.html" %}
+
+{% block Title %}Dashboard - ConsentGuard{% endblock %}
+
+{% block Content %}
+{% set CanExport = Can(User, 'EXPORT') %}
+<div class="Card">
+    <h2>Submissions Dashboard</h2>
+    <p>All research submissions, stored under pseudonymous identifiers. Clinical notes are encrypted at rest and never shown here.</p>
+
+    <div class="FilterBar">
+        <label for="FilterPurpose">Purpose
+            <select id="FilterPurpose" onchange="RenderSubmissions()">
+                <option value="">All purposes</option>
+                <option value="survey-analysis">survey-analysis</option>
+                <option value="clinical-observation">clinical-observation</option>
+                <option value="behavioural-study">behavioural-study</option>
+            </select>
+        </label>
+        <label for="FilterFrom">Submitted from
+            <input type="date" id="FilterFrom" onchange="RenderSubmissions()">
+        </label>
+        <label for="FilterTo">to
+            <input type="date" id="FilterTo" onchange="RenderSubmissions()">
+        </label>
+        <label for="FilterSearch">Pseudonym / ZIP
+            <input type="text" id="FilterSearch" placeholder="e.g. SUBJ-1A2B" oninput="RenderSubmissions()">
+        </label>
+    </div>
+    <div id="SubmissionCount" class="MutedText"></div>
+
+    <table>
+        <thead>
+            <tr>
+                <th>ID</th>
+                <th>Pseudonym</th>
+                <th>Purpose</th>
+                <th>Consent Ver</th>
+                <th>Age</th>
+                <th>ZIP</th>
+                <th>Gender</th>
+                <th>Submitted At</th>
+                <th>Status</th>
+            </tr>
+        </thead>
+        <tbody id="SubmissionsTableBody">
+            <tr><td colspan="9">Loading submissions...</td></tr>
+        </tbody>
+    </table>
+</div>
+
+{% if CanExport %}
+<div class="Card">
+    <h2>Sanitized Export &amp; Report</h2>
+    <p>Expired records are excluded and any record in a group smaller than the k-anonymity threshold is suppressed before release.</p>
+    <div class="FilterBar">
+        <label for="ExportPurpose">Purpose
+            <select id="ExportPurpose">
+                <option value="survey-analysis">survey-analysis</option>
+                <option value="clinical-observation">clinical-observation</option>
+                <option value="behavioural-study">behavioural-study</option>
+            </select>
+        </label>
+        <button type="button" class="InlineButton" onclick="TriggerExport()">Run Sanitized Export</button>
+        <button type="button" class="InlineButton SecondaryButton" onclick="DownloadReport()">Download CSV Report</button>
+    </div>
+
+    <div id="ExportResultsArea" class="ResultPanel" style="display: none;">
+        <h4>Export &amp; Re-identification Analysis</h4>
+        <div id="ExportVerdict"></div>
+        <pre id="ExportJsonArea" class="JsonArea"></pre>
+    </div>
+</div>
+
+<div class="Card">
+    <div class="CardHeader">
+        <h2>Decision History</h2>
+        <div class="FilterBar">
+            <label for="HistoryAction">Action
+                <select id="HistoryAction" onchange="LoadDecisions()">
+                    <option value="">All</option>
+                    <option value="SUBMISSION_CONSENT_CHECK">Submission consent check</option>
+                    <option value="EXPORT">Export</option>
+                    <option value="ERASURE">Erasure</option>
+                    <option value="RETENTION_PURGE">Retention purge</option>
+                </select>
+            </label>
+            <label for="HistoryDecision">Result
+                <select id="HistoryDecision" onchange="LoadDecisions()">
+                    <option value="">All</option>
+                    <option value="ALLOW">ALLOW</option>
+                    <option value="FLAG">FLAG</option>
+                    <option value="DENY">DENY</option>
+                </select>
+            </label>
+        </div>
+    </div>
+    <p>Every policy decision with the rule that fired, why, its severity, the thresholds used, and what to do next.</p>
+    <table>
+        <thead>
+            <tr>
+                <th>When</th>
+                <th>Action</th>
+                <th>Result</th>
+                <th>Severity</th>
+                <th>Rule</th>
+                <th>Reason</th>
+                <th>Recommended Action</th>
+                <th>By</th>
+            </tr>
+        </thead>
+        <tbody id="DecisionTableBody">
+            <tr><td colspan="8">Loading decisions...</td></tr>
+        </tbody>
+    </table>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block ExtraScripts %}
+<script>
+let AllSubmissions = [];
+
+function BadgeClass(Decision) {
+    return Decision === "ALLOW" ? "StatusAllow" : (Decision === "FLAG" ? "StatusFlag" : "StatusDeny");
+}
+
+async function LoadSubmissions() {
+    try {
+        const Response = await ApiFetch("/api/submissions/list");
+        if (Response.status === 401) {
+            window.location.href = "/login";
+            return;
+        }
+        const Data = await Response.json();
+        AllSubmissions = Data.Submissions || [];
+        RenderSubmissions();
+    } catch (err) {
+        ShowNotice("Failed to load submissions", true);
+    }
+}
+
+function RenderSubmissions() {
+    const Purpose = document.getElementById("FilterPurpose").value;
+    const From = document.getElementById("FilterFrom").value;
+    const To = document.getElementById("FilterTo").value;
+    const Search = document.getElementById("FilterSearch").value.trim().toLowerCase();
+
+    const Visible = AllSubmissions.filter(Item => {
+        const Day = Item.SubmittedAt.substring(0, 10);
+        return (!Purpose || Item.Purpose === Purpose)
+            && (!From || Day >= From)
+            && (!To || Day <= To)
+            && (!Search || Item.PseudonymId.toLowerCase().includes(Search) || String(Item.ZipCode).toLowerCase().includes(Search));
+    });
+
+    const Body = document.getElementById("SubmissionsTableBody");
+    Body.innerHTML = "";
+    document.getElementById("SubmissionCount").textContent = `Showing ${Visible.length} of ${AllSubmissions.length} submissions`;
+
+    if (Visible.length === 0) {
+        Body.innerHTML = "<tr><td colspan='9'>No submissions match these filters.</td></tr>";
+        return;
+    }
+
+    Visible.forEach(Item => {
+        const Row = document.createElement("tr");
+        Row.innerHTML = `
+            <td>${EscapeHtml(Item.SubmissionId)}</td>
+            <td><code>${EscapeHtml(Item.PseudonymId)}</code></td>
+            <td>${EscapeHtml(Item.Purpose)}</td>
+            <td>${EscapeHtml(Item.ConsentVersion)}</td>
+            <td>${EscapeHtml(Item.Age)}</td>
+            <td>${EscapeHtml(Item.ZipCode)}</td>
+            <td>${EscapeHtml(Item.Gender)}</td>
+            <td>${EscapeHtml(Item.SubmittedAt.substring(0, 10))}</td>
+            <td><span class="StatusBadge StatusAllow">${EscapeHtml(Item.Status)}</span></td>
+        `;
+        Body.appendChild(Row);
+    });
+}
+
+async function TriggerExport() {
+    const Purpose = document.getElementById("ExportPurpose").value;
+    // High-impact action: data leaves the system, so ask first (M8)
+    if (!confirm(`Export sanitized records for "${Purpose}"? This is recorded in the audit log.`)) return;
+    try {
+        const Response = await ApiFetch(`/api/submissions/export?Purpose=${encodeURIComponent(Purpose)}`);
+        if (Response.status === 403) {
+            ShowNotice("Action forbidden: your role is not authorized to export data.", true);
+            return;
+        }
+        const Data = await Response.json();
+        if (!Response.ok) {
+            ShowNotice(Data.detail && Data.detail.Message ? Data.detail.Message : "Export failed", true);
+            return;
+        }
+        const Risk = Data.ReidentificationRisk;
+        document.getElementById("ExportResultsArea").style.display = "block";
+        document.getElementById("ExportVerdict").innerHTML = `
+            <div><strong>Released records:</strong> ${EscapeHtml(Data.TotalRecords)}
+                 &middot; <strong>Expired excluded:</strong> ${EscapeHtml(Data.ExpiredRecordsExcluded)}
+                 &middot; <strong>Suppressed (k-anonymity):</strong> ${EscapeHtml(Data.SuppressedCount)}</div>
+            <div><strong>Policy used:</strong> retention ${EscapeHtml(Data.Policy.RetentionDays)} days, k = ${EscapeHtml(Data.Policy.KThreshold)}</div>
+            <div><strong>k-Anonymity check:</strong>
+                 <span class="StatusBadge ${BadgeClass(Risk.Decision)}">${EscapeHtml(Risk.Decision)}</span>
+                 <code>${EscapeHtml(Risk.RuleName)}</code> - ${EscapeHtml(Risk.Reason)}</div>`;
+        document.getElementById("ExportJsonArea").textContent = JSON.stringify(Data.SanitizedData, null, 2);
+        LoadDecisions();
+    } catch (err) {
+        ShowNotice("Error exporting data", true);
+    }
+}
+
+function DownloadReport() {
+    const Purpose = document.getElementById("ExportPurpose").value;
+    if (!confirm(`Download a sanitized CSV report for "${Purpose}"? This is recorded in the audit log.`)) return;
+    window.location.href = `/api/submissions/export.csv?Purpose=${encodeURIComponent(Purpose)}`;
+    setTimeout(LoadDecisions, 1000);
+}
+
+async function LoadDecisions() {
+    const Body = document.getElementById("DecisionTableBody");
+    if (!Body) return;
+    const Params = new URLSearchParams({ Limit: "50" });
+    const Action = document.getElementById("HistoryAction").value;
+    const Decision = document.getElementById("HistoryDecision").value;
+    if (Action) Params.set("ActionType", Action);
+    if (Decision) Params.set("Decision", Decision);
+    try {
+        const Response = await ApiFetch(`/api/decisions?${Params.toString()}`);
+        if (!Response.ok) return;
+        const Data = await Response.json();
+        Body.innerHTML = "";
+        if (!Data.Decisions.length) {
+            Body.innerHTML = "<tr><td colspan='8'>No decisions recorded yet.</td></tr>";
+            return;
+        }
+        Data.Decisions.forEach(Item => {
+            const Row = document.createElement("tr");
+            Row.innerHTML = `
+                <td>${EscapeHtml(Item.CreatedAt.replace("T", " ").substring(0, 19))}</td>
+                <td><code>${EscapeHtml(Item.ActionType)}</code></td>
+                <td><span class="StatusBadge ${BadgeClass(Item.Decision)}">${EscapeHtml(Item.Decision)}</span></td>
+                <td>${EscapeHtml(Item.Severity)}</td>
+                <td><code>${EscapeHtml(Item.RuleName)}</code></td>
+                <td>${EscapeHtml(Item.Reason)}</td>
+                <td>${EscapeHtml(Item.RecommendedAction)}</td>
+                <td>${EscapeHtml(Item.ActorUsername || "")}</td>
+            `;
+            Body.appendChild(Row);
+        });
+    } catch (err) {
+        ShowNotice("Failed to load decision history", true);
+    }
+}
+
+window.addEventListener("DOMContentLoaded", () => {
+    LoadSubmissions();
+    LoadDecisions();
+});
+</script>
+{% endblock %}

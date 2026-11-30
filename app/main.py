@@ -121,6 +121,10 @@ def LoginPage(request: Request):
     return RenderPage(request, "login.html")
 
 
+@Application.get("/dashboard", response_class=HTMLResponse)
+def DashboardPage(request: Request):
+    return RenderPage(request, "dashboard.html", "VIEW")
+
 
 @Application.get("/consent", response_class=HTMLResponse)
 def ConsentPage(request: Request):
