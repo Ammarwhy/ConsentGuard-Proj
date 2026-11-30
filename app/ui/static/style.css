@@ -1,0 +1,223 @@
+/* ConsentGuard Custom Styling */
+body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background-color: #f7f9fa;
+    color: #222;
+    margin: 0;
+    padding: 0;
+}
+
+header {
+    background-color: #ffffff;
+    border-bottom: 1px solid #e1e4e8;
+    padding: 12px 24px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+
+.BrandTitle {
+    font-size: 20px;
+    font-weight: 600;
+    color: #1a73e8;
+    text-decoration: none;
+}
+
+nav a {
+    margin-right: 16px;
+    text-decoration: none;
+    color: #444;
+    font-size: 14px;
+}
+
+nav a:hover {
+    color: #1a73e8;
+}
+
+.MainContainer {
+    max-width: 960px;
+    margin: 28px auto;
+    padding: 0 20px;
+}
+
+.Card {
+    background: #ffffff;
+    border: 1px solid #e1e4e8;
+    border-radius: 6px;
+    padding: 20px;
+    margin-bottom: 20px;
+}
+
+h1, h2, h3 {
+    margin-top: 0;
+    font-weight: 500;
+}
+
+input, select, textarea, button {
+    display: block;
+    width: 100%;
+    margin-top: 6px;
+    margin-bottom: 16px;
+    padding: 8px 10px;
+    font-size: 14px;
+    border: 1px solid #ccc;
+    border-radius: 4px;
+    box-sizing: border-box;
+}
+
+button {
+    background-color: #1a73e8;
+    color: #ffffff;
+    border: none;
+    cursor: pointer;
+    font-weight: 500;
+}
+
+button:hover {
+    background-color: #1557b0;
+}
+
+table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 12px;
+}
+
+th, td {
+    text-align: left;
+    padding: 10px;
+    border-bottom: 1px solid #e1e4e8;
+    font-size: 14px;
+}
+
+th {
+    background-color: #f1f3f4;
+    color: #555;
+}
+
+.StatusBadge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-size: 12px;
+    font-weight: 500;
+}
+
+.StatusAllow { background-color: #e6f4ea; color: #137333; }
+.StatusDeny { background-color: #fce8e6; color: #c5221f; }
+.StatusFlag { background-color: #fef7e0; color: #b06000; }
+
+.NotificationBox {
+    padding: 12px;
+    border-radius: 4px;
+    margin-bottom: 16px;
+    display: none;
+    font-size: 14px;
+}
+
+/* Night Vision Mode */
+body.NightVision {
+    background-color: #08120a;
+    color: #4ade80;
+}
+
+body.NightVision header {
+    background-color: #0b1a0e;
+    border-bottom: 1px solid #14532d;
+}
+
+body.NightVision .BrandTitle {
+    color: #22c55e;
+}
+
+body.NightVision nav a {
+    color: #86efac;
+}
+
+body.NightVision nav a:hover {
+    color: #bbf7d0;
+}
+
+body.NightVision .Card {
+    background: #0d2012;
+    border: 1px solid #166534;
+    color: #86efac;
+}
+
+body.NightVision input,
+body.NightVision select,
+body.NightVision textarea {
+    background-color: #07150a;
+    color: #86efac;
+    border: 1px solid #166534;
+}
+
+body.NightVision button {
+    background-color: #15803d;
+    color: #f0fdf4;
+}
+
+body.NightVision button:hover {
+    background-color: #16a34a;
+}
+
+body.NightVision table th {
+    background-color: #0f2816;
+    color: #86efac;
+}
+
+body.NightVision table th,
+body.NightVision table td {
+    border-bottom: 1px solid #14532d;
+}
+
+body.NightVision #ExportResultsArea {
+    background: #08190d !important;
+    border-color: #166534 !important;
+}
+
+body.NightVision #ExportJsonArea {
+    background: #050f08 !important;
+    color: #86efac !important;
+    border-color: #166534 !important;
+}
+
+body.NightVision .StatusAllow { background-color: #052e16; color: #4ade80; }
+body.NightVision .StatusDeny { background-color: #3b0d0c; color: #f87171; }
+body.NightVision .StatusFlag { background-color: #3f2a03; color: #facc15; }
+
+.NightVisionBtn {
+    background-color: #24292e;
+    color: #ffffff;
+    border: 1px solid #444d56;
+    border-radius: 4px;
+    padding: 4px 10px;
+    font-size: 12px;
+    cursor: pointer;
+    width: auto;
+    display: inline-block;
+    margin: 0 0 0 12px;
+}
+
+body.NightVision .NightVisionBtn {
+    background-color: #14532d;
+    color: #86efac;
+    border-color: #22c55e;
+}
+
+
+/* Dashboard filters, panels and secondary buttons */
+.FilterBar { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; margin-bottom: 12px; }
+.FilterBar label { display: flex; flex-direction: column; font-size: 13px; margin: 0; width: auto; }
+.FilterBar select, .FilterBar input { width: 200px; margin: 4px 0 0 0; }
+.InlineButton { width: auto; margin: 0; padding: 8px 14px; }
+.SecondaryButton { background-color: #5f6368; }
+.DangerButton { background-color: #c5221f; }
+.MutedText { font-size: 13px; color: #666; margin-bottom: 8px; }
+.CardHeader { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+.ResultPanel { background: #f8f9fa; border: 1px solid #ddd; padding: 12px; border-radius: 4px; margin-top: 12px; }
+.ResultPanel h4 { margin-top: 0; }
+.JsonArea { max-height: 220px; overflow-y: auto; background: #fff; padding: 10px; border: 1px solid #ccc; font-size: 12px; }
+body.NightVision .ResultPanel { background: #111827; border-color: #374151; }
+body.NightVision .JsonArea { background: #0b1220; border-color: #374151; color: #e5e7eb; }
+body.NightVision .MutedText { color: #9ca3af; }
