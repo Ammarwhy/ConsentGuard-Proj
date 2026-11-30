@@ -4,6 +4,7 @@ import secrets
 from fastapi import Request, HTTPException, status, Depends
 from app.repo.auth import GetSessionUser
 from app.repo.audit import RecordAuditEvent
+from app.engine.rules import CheckRolePermission
 
 SessionCookieName = "ConsentGuardSession"
 CsrfCookieName = "ConsentGuardCsrf"
@@ -14,14 +15,6 @@ UnsafeMethods = {"POST", "PUT", "PATCH", "DELETE"}
 
 # Login is the one state-changing call made before the CSRF cookie exists
 CsrfExemptPaths = {"/api/auth/login"}
-
-# Role-based access control (FR-5): which actions each role may perform.
-#   VIEW  list data   CONFIG  change thresholds   AUDIT  read and verify the audit log
-RolePermissions = {
-    "Admin": ["VIEW", "CONFIG", "AUDIT"],
-    "Operator": ["VIEW"],
-    "Viewer": ["VIEW"]
-}
 
 
 def GenerateCsrfToken():
@@ -46,15 +39,19 @@ def RequireAuthenticatedUser(request: Request, ActiveUser=Depends(GetCurrentUser
 
 
 def RequirePermission(RequiredAction: str):
-    """Server-side authorization for one action (FR-5)."""
+    """
+    Server-side authorization for one action (FR-5). The decision comes from the security engine's
+    permission table (app/engine/rules.py), so the rules live in one place and are unit-tested.
+    """
     def PermissionChecker(request: Request, ActiveUser=Depends(RequireAuthenticatedUser)):
-        if RequiredAction not in RolePermissions.get(ActiveUser.get("Role"), []):
+        Verdict = CheckRolePermission(ActiveUser.get("Role"), RequiredAction)
+        if Verdict["Decision"] != "ALLOW":
             RecordAuditEvent(
                 ActorUsername=ActiveUser.get("Username"),
                 ActorRole=ActiveUser.get("Role"),
                 ActionType="UNAUTHORIZED_ACCESS_ATTEMPT",
                 Decision="DENY",
-                DetailsDict={"Path": request.url.path, "RequiredAction": RequiredAction}
+                DetailsDict={"Path": request.url.path, "RequiredAction": RequiredAction, "Rule": Verdict["RuleName"]}
             )
             # Generic message: the caller learns nothing about the protected resource
             raise HTTPException(
