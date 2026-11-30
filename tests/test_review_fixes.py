@@ -9,8 +9,19 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from app import config
+from app.engine.rules import CheckConsent
 from app.repo.database import DbSession, InitializeDatabase
 from tests.conftest import CsrfTestClient, LoginAs
+
+
+# R3: legacy databases with several ACTIVE consents use the newest one
+
+def test_R3_EngineUsesTheNewestActiveConsent():
+    Older = {"ConsentRecordId": 3, "Purpose": "survey-analysis", "Status": "ACTIVE", "ConsentVersion": "v1.0", "ConsentedAt": "2026-06-01T00:00:00+00:00"}
+    Newer = {"ConsentRecordId": 9, "Purpose": "survey-analysis", "Status": "ACTIVE", "ConsentVersion": "v2.0", "ConsentedAt": "2026-10-01T00:00:00+00:00"}
+    for Ordering in ([Older, Newer], [Newer, Older]):
+        assert CheckConsent(Ordering, "survey-analysis", "v2.0")["RuleName"] == "R-CONSENT-VALID"
+        assert CheckConsent(Ordering, "survey-analysis", "v1.0")["RuleName"] == "R-VERSION-MISMATCH"
 
 
 # R4: parallel wrong-password requests cannot exceed the lockout threshold
