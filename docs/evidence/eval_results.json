@@ -1,0 +1,46 @@
+{
+  "GeneratedAt": "2026-11-30T15:53:15+00:00",
+  "Tests": {
+    "Summary": "62 passed in 19.05s",
+    "Passed": 62,
+    "Failed": 0,
+    "PassRatePercent": 100.0,
+    "LineCoveragePercent": 94.9
+  },
+  "Detection": {
+    "Cases": 21,
+    "TP": 12,
+    "FP": 0,
+    "FN": 0,
+    "TN": 9,
+    "Precision": 1.0,
+    "Recall": 1.0,
+    "Mistakes": []
+  },
+  "EngineLatency": {
+    "Iterations": 500,
+    "P50Ms": 0.011,
+    "P95Ms": 0.011
+  },
+  "ApiLatency": {
+    "SubmitAccepted": {
+      "Requests": 100,
+      "P50Ms": 27.33,
+      "P95Ms": 51.53
+    },
+    "SubmitDeniedWithdrawn": {
+      "Requests": 100,
+      "P50Ms": 26.43,
+      "P95Ms": 53.65
+    },
+    "Export": {
+      "Requests": 100,
+      "P50Ms": 28.47,
+      "P95Ms": 56.21
+    }
+  },
+  "AuditChain": {
+    "IsValid": true,
+    "TotalEntries": 302
+  }
+}
