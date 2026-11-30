@@ -56,3 +56,15 @@ class ConfigUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     RetentionDays: Optional[int] = Field(None, ge=1, le=3650)
     KThreshold: Optional[int] = Field(None, ge=1, le=20)
+
+
+class SubjectErasureRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    SubjectId: str = Field(..., min_length=2, max_length=100, pattern=SafeIdPattern)
+    # High-impact action: the caller must explicitly confirm
+    Confirm: Literal[True]
+
+
+class RetentionPurgeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    Confirm: Literal[True]

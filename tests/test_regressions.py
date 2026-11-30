@@ -228,6 +228,11 @@ def test_M3_WithdrawingConsentThatDoesNotExistReturns404(FreshClient):
     assert Response.json()["detail"]["ErrorCode"] == "ERR_CONSENT_NOT_FOUND"
 
 
+def test_M4_ExportRejectsUnknownPurpose(FreshClient):
+    LoginAs(FreshClient, "operator")
+    assert FreshClient.get("/api/submissions/export", params={"Purpose": "anything'--"}).status_code == 422
+
+
 def test_M5_ZipCodeWithMarkupIsRejected(FreshClient):
     LoginAs(FreshClient, "operator")
     Response = FreshClient.post("/api/submissions/submit", json=ValidSubmission(ZipCode="<b>x</b>"))
@@ -243,3 +248,62 @@ def test_M6_ConsentVersionsCanBeListedAndAddedByAdmin(FreshClient):
     assert FreshClient.post("/api/consent/versions", json=New).status_code == 403
     LoginAs(FreshClient, "admin")
     assert FreshClient.post("/api/consent/versions", json=New).status_code == 200
+
+
+# ---------------------------------------------------------------- Phase 4: functional requirements
+
+def test_H1_AdminCanEraseASubject(FreshClient):
+    LoginAs(FreshClient, "viewer")
+    assert FreshClient.post("/api/subjects/erase", json={"SubjectId": "subject-001", "Confirm": True}).status_code == 403
+    LoginAs(FreshClient, "operator")
+    assert FreshClient.post("/api/subjects/erase", json={"SubjectId": "subject-001", "Confirm": True}).status_code == 403
+
+    LoginAs(FreshClient, "admin")
+    Before = FreshClient.get("/api/submissions/list").json()["Submissions"]
+    Response = FreshClient.post("/api/subjects/erase", json={"SubjectId": "subject-001", "Confirm": True})
+    assert Response.status_code == 200
+    Erased = Response.json()
+    assert Erased["SubmissionsDeleted"] >= 1
+    After = FreshClient.get("/api/submissions/list").json()["Submissions"]
+    assert Erased["PseudonymId"] not in [Item["PseudonymId"] for Item in After]
+    assert len(After) == len(Before) - Erased["SubmissionsDeleted"]
+    # Erasure is audited without breaking the chain, and no new processing is allowed
+    assert FreshClient.post("/api/audit/verify").json()["IsValid"] is True
+    LoginAs(FreshClient, "operator")
+    Blocked = FreshClient.post("/api/submissions/submit", json=ValidSubmission(ClinicalNotes="after erase"))
+    assert Blocked.status_code == 403
+
+
+def test_H1_EraseRequiresConfirmation(FreshClient):
+    LoginAs(FreshClient, "admin")
+    assert FreshClient.post("/api/subjects/erase", json={"SubjectId": "subject-001", "Confirm": False}).status_code == 422
+
+
+def test_H1_RetentionPurgeDeletesExpiredRecords(FreshClient):
+    LoginAs(FreshClient, "admin")
+    Response = FreshClient.post("/api/retention/purge", json={"Confirm": True})
+    assert Response.status_code == 200
+    assert Response.json()["RecordsPurged"] >= 1  # subject-003 is seeded with a 2025 date
+    LoginAs(FreshClient, "operator")
+    Export = FreshClient.get("/api/submissions/export", params={"Purpose": "clinical-observation"}).json()
+    assert Export["ExpiredRecordsExcluded"] == 0
+
+
+def test_H5_ExportSuppressesRecordsThatFailKAnonymity(FreshClient):
+    LoginAs(FreshClient, "operator")
+    Unique = ValidSubmission(Age=77, ZipCode="20002", Gender="F", ClinicalNotes="unique quasi-identifiers")
+    assert FreshClient.post("/api/submissions/submit", json=Unique).status_code == 200
+    Export = FreshClient.get("/api/submissions/export", params={"Purpose": "survey-analysis"}).json()
+    assert Export["ReidentificationRisk"]["Decision"] == "FLAG"
+    assert Export["SuppressedCount"] >= 1
+    assert all(Row["Age"] != 77 for Row in Export["SanitizedData"])
+
+
+def test_M7_ExportDecisionsAreRecordedAndListed(FreshClient):
+    LoginAs(FreshClient, "operator")
+    FreshClient.get("/api/submissions/export", params={"Purpose": "survey-analysis"})
+    Response = FreshClient.get("/api/decisions", params={"ActionType": "EXPORT"})
+    assert Response.status_code == 200
+    Decisions = Response.json()["Decisions"]
+    assert Decisions and Decisions[0]["ActionType"] == "EXPORT"
+    assert "RecommendedAction" in Decisions[0]

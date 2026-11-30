@@ -29,7 +29,10 @@ from app.api.schemas import (
     ConsentAgreementRequest,
     ConsentVersionCreateRequest,
     ConsentWithdrawalRequest,
+    PurposeType,
     ResearchSubmissionRequest,
+    RetentionPurgeRequest,
+    SubjectErasureRequest,
     UserLoginRequest,
 )
 from app.config import Settings
@@ -48,6 +51,8 @@ from app.repo.auth import (
 )
 from app.repo.database import DbSession
 from app.repo.decisions import ListPolicyDecisions
+from app.services.erasure import EraseSubject, PurgeExpiredRecords
+from app.services.exports import BuildSanitizedExport
 from app.services.submissions import ProcessSubmission
 
 # RequireCsrf runs for every API route; it only checks state-changing methods (bug H2)
@@ -254,6 +259,25 @@ def ListSubmissions(ActiveUser=Depends(RequirePermission("VIEW"))):
 
 
 # 4. EXPORT / DELETE WORKFLOW (FR-6)
+
+@ApiRouter.get("/submissions/export")
+@ApiLimiter.limit(SensitiveLimit)
+def ExportSubmissions(request: Request, Purpose: PurposeType, ActiveUser=Depends(RequirePermission("EXPORT"))):
+    return BuildSanitizedExport(Purpose, ActiveUser)
+
+
+@ApiRouter.post("/subjects/erase")
+@ApiLimiter.limit(SensitiveLimit)
+def EraseSubjectData(request: Request, EraseData: SubjectErasureRequest, ActiveUser=Depends(RequirePermission("DELETE"))):
+    """Right to erasure: deletes the subject's submissions and withdraws their consents (Admin, confirmed)."""
+    return {"Message": "Subject data erased", **EraseSubject(EraseData.SubjectId, ActiveUser)}
+
+
+@ApiRouter.post("/retention/purge")
+def PurgeExpired(PurgeData: RetentionPurgeRequest, ActiveUser=Depends(RequirePermission("DELETE"))):
+    """Deletes every record older than the retention window (Admin, confirmed)."""
+    return {"Message": "Retention purge completed", **PurgeExpiredRecords(ActiveUser)}
+
 
 @ApiRouter.get("/decisions")
 def ListDecisions(

@@ -97,3 +97,15 @@ def test_R5_SameValuesAfterTheDuplicateWindowAreAccepted(FreshClient):
     with DbSession() as Connection:  # pretend the first one was a week ago
         Connection.execute("UPDATE Submissions SET SubmittedAt = '2026-01-01T00:00:00+00:00' WHERE SubmissionId = (SELECT MAX(SubmissionId) FROM Submissions)")
     assert FreshClient.post("/api/submissions/submit", json=Weekly).status_code == 200
+
+
+# R8: re-running the seed does not bring back erased data
+
+def test_R8_ReseedingDoesNotResurrectErasedSubjects(FreshClient):
+    from scripts.seed import SeedInitialData
+
+    LoginAs(FreshClient, "admin")
+    Erased = FreshClient.post("/api/subjects/erase", json={"SubjectId": "subject-004", "Confirm": True}).json()["PseudonymId"]
+    SeedInitialData()
+    Listed = FreshClient.get("/api/submissions/list").json()["Submissions"]
+    assert Erased not in [Item["PseudonymId"] for Item in Listed]

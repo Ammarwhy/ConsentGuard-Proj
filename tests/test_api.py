@@ -87,6 +87,68 @@ def test_T1_VersionMismatchBlocksSubmission(Client):
     assert Data["detail"]["Rule"] == "R-VERSION-MISMATCH"
 
 
+def test_T3_UnauthorizedExportByViewerBlocked(Client):
+    
+    # T3: A Viewer attempting to export data receives a generic 403 Forbidden, the unauthorized attempt is logged, and no data is leaked
+   
+    # Login as viewer
+    Client.post("/api/auth/login", json={
+        "Username": "viewer",
+        "Password": "ViewerPass123"
+    })
+
+    # Attempt export
+    Response = Client.get("/api/submissions/export?Purpose=survey-analysis")
+    assert Response.status_code == 403
+    Data = Response.json()
+    assert Data["detail"]["ErrorCode"] == "ERR_PERM_002"
+    assert "SanitizedData" not in Data
+
+
+def test_T4_RetentionExpiryHandledInExport(Client):
+   
+    # T4: Submissions older than the retention threshold are flagged/excluded subject-003 is seeded with a 2025 date, exceeding 90 days
+   
+    # Login as operator
+    Client.post("/api/auth/login", json={
+        "Username": "operator",
+        "Password": "OperatorPass123"
+    })
+
+    Response = Client.get("/api/submissions/export?Purpose=clinical-observation")
+    assert Response.status_code == 200
+    Data = Response.json()
+    assert Data["ExpiredRecordsExcluded"] >= 1
+
+
+def test_T5_ReidentificationRiskEvaluation(Client):
+   
+    # T5: Export evaluates quasi-identifiers and flags re-identification risk when k is not met.
+    
+    Response = Client.get("/api/submissions/export?Purpose=survey-analysis")
+    assert Response.status_code == 200
+    Data = Response.json()
+    assert "ReidentificationRisk" in Data
+    assert Data["ReidentificationRisk"]["Decision"] in ["ALLOW", "FLAG"]
+
+
+def test_T6_AuditCoverageAndChainIntegrity(Client):
+    
+    # T6: All actions generate audit events and the cryptographic chain verifies without error.
+   
+    # Login as admin to check audit
+    Client.post("/api/auth/login", json={
+        "Username": "admin",
+        "Password": "AdminPass123"
+    })
+
+    Response = Client.post("/api/audit/verify")
+    assert Response.status_code == 200
+    Data = Response.json()
+    assert Data["IsValid"] is True
+    assert Data["TotalEntries"] > 0
+
+
 def test_TFinal_DataMinimizationRejectsExtraFields(Client):
     
     # T-final / FR-2: Request with unauthorized extra fields is strictly rejected.
@@ -116,3 +178,4 @@ def test_TFinal_DataPersistenceAcrossSimulatedRestart(Client):
    
     Verification = VerifyAuditChain()
     assert Verification["IsValid"] is True
+
