@@ -3,6 +3,7 @@ from datetime import datetime, timezone, timedelta
 from app.repo.database import InitializeDatabase, DbSession
 from app.repo.auth import HashUserPassword
 from app.repo.audit import RecordAuditEvent
+from app.engine.crypto import GeneratePseudonym, EncryptText, SubmissionFingerprint
 
 
 def SeedInitialData(PathToDb=None):
@@ -73,6 +74,44 @@ def SeedTables(Cursor):
                 VALUES (?, ?, ?, ?, ?, ?)
             """, (SubjId, VerId, Purpose, Status, ConsentedAt, WithdrawnAt))
 
+    # 4. Seed Submissions (with pseudonyms and encrypted clinical notes) -- only the first time.
+    # A marker records that demo submissions were seeded, so re-running the seed never brings back
+    # records that were later erased or purged.
+    Cursor.execute("SELECT 1 FROM SystemSettings WHERE ConfigKey = 'DemoSubmissionsSeeded'")
+    if Cursor.fetchone():
+        return
+    Cursor.execute(
+        "INSERT INTO SystemSettings (ConfigKey, ConfigValue, UpdatedAt, UpdatedBy) VALUES ('DemoSubmissionsSeeded', 'true', ?, 'SYSTEM')",
+        (datetime.now(timezone.utc).isoformat(),)
+    )
+
+    # Dates are relative to today so the demo data never drifts out of the retention window (bug L7):
+    # the three survey records stay fresh (one k=3 group for T5); subject-003's record is always expired (T4).
+    def DaysAgo(Days):
+        return (datetime.now(timezone.utc) - timedelta(days=Days)).replace(microsecond=0).isoformat()
+
+    SampleSubmissions = [
+        ("subject-001", "survey-analysis", "v1.0", 30, "10001", "M", "Patient reported normal vitals.", DaysAgo(12)),
+        ("subject-004", "survey-analysis", "v1.0", 30, "10001", "M", "Patient reported minor fatigue.", DaysAgo(11)),
+        ("subject-005", "survey-analysis", "v1.0", 30, "10001", "M", "Patient reported consistent sleep patterns.", DaysAgo(10)),
+        ("subject-003", "clinical-observation", "v2.0", 68, "90210", "F", "Follow-up required for elevated blood sugar.", DaysAgo(400))  # Seeded T4 expired case
+    ]
+
+    for SubjId, Purpose, Ver, Age, Zip, Gender, Notes, SubmittedAt in SampleSubmissions:
+        Pseudonym = GeneratePseudonym(SubjId)
+        # Re-running the seed must not add the same demo record again (dates change every run, so match on purpose)
+        Cursor.execute("SELECT COUNT(*) AS SCount FROM Submissions WHERE PseudonymId = ? AND Purpose = ?", (Pseudonym, Purpose))
+        if Cursor.fetchone()["SCount"] == 0:
+            Ciphertext, Nonce = EncryptText(Notes)
+            Fingerprint = SubmissionFingerprint(Pseudonym, Purpose, Ver, Age, Zip, Gender, Notes)
+            Cursor.execute("""
+                INSERT INTO Submissions (
+                    PseudonymId, Purpose, ConsentVersion, Age, ZipCode, Gender, EncryptedPayload, PayloadNonce, SubmittedAt, Status, ContentHash
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?)
+            """, (Pseudonym, Purpose, Ver, Age, Zip, Gender, Ciphertext, Nonce, SubmittedAt, Fingerprint))
+
+
 
 if __name__ == "__main__":
     SeedInitialData()
+

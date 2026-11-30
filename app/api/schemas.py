@@ -11,6 +11,7 @@ PurposeType = Literal["survey-analysis", "clinical-observation", "behavioural-st
 
 SafeIdPattern = r"^[A-Za-z0-9_.:-]+$"
 VersionPattern = r"^[A-Za-z0-9_.-]+$"
+ZipCodePattern = r"^[A-Za-z0-9 -]+$"
 
 
 class UserLoginRequest(BaseModel):
@@ -38,6 +39,17 @@ class ConsentVersionCreateRequest(BaseModel):
     VersionId: str = Field(..., min_length=1, max_length=20, pattern=VersionPattern)
     Title: str = Field(..., min_length=3, max_length=120)
     ContentText: str = Field(..., min_length=10, max_length=5000)
+
+
+class ResearchSubmissionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    SubjectId: str = Field(..., min_length=2, max_length=100, pattern=SafeIdPattern)
+    Purpose: PurposeType
+    ConsentVersion: str = Field(..., min_length=1, max_length=20, pattern=VersionPattern)
+    Age: int = Field(..., ge=18, le=120)
+    ZipCode: str = Field(..., min_length=3, max_length=10, pattern=ZipCodePattern)
+    Gender: Literal["M", "F", "Other"]
+    ClinicalNotes: str = Field(..., min_length=1, max_length=1000)
 
 
 class ConfigUpdateRequest(BaseModel):

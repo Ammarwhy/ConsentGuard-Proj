@@ -13,10 +13,11 @@ from app.api.routes import ApiRouter
 from app.api.ratelimit import ApiLimiter
 from app.api.bodylimit import BodySizeLimitMiddleware
 from app.repo.database import InitializeDatabase
+from app.services import ServiceError
 
 @asynccontextmanager
 async def Lifespan(App):
-    # Create or upgrade the database schema before the first request
+    # Create or upgrade the database schema before the first request (replaces the deprecated on_event, bug L4)
     InitializeDatabase()
     yield
 
@@ -32,7 +33,6 @@ Application = FastAPI(
 # Mount API router
 Application.include_router(ApiRouter)
 
-
 # Oversized request bodies are refused before they are read or parsed
 Application.add_middleware(BodySizeLimitMiddleware)
 
@@ -46,6 +46,12 @@ async def RateLimitHandler(request: Request, exc: RateLimitExceeded):
         status_code=429,
         content={"detail": {"ErrorCode": "ERR_RATE_LIMIT", "Message": "Too many requests. Slow down and try again."}}
     )
+
+
+# Business-rule refusals from the service layer become JSON errors with a stable ErrorCode
+@Application.exception_handler(ServiceError)
+async def ServiceErrorHandler(request: Request, exc: ServiceError):
+    return JSONResponse(status_code=exc.StatusCode, content={"detail": exc.ToDetail()})
 
 
 # Validation errors list the failing fields and why, but never echo the submitted values back

@@ -2,7 +2,8 @@
 FastAPI routes (the API / interface layer).
 
 Routes only deal with HTTP: request validation (pydantic schemas), authorization (RequirePermission),
-rate limits and responses. The security rules live in app/engine and data access in app/repo.
+rate limits and responses. The workflows live in app/services, the security rules in app/engine,
+and data access in app/repo.
 
 Every database access goes through DbSession, which always closes the connection and rolls back on
 errors, so a failed request can never leave the database locked (bug C1). Audit events are recorded
@@ -10,8 +11,9 @@ after the database transaction has committed.
 """
 
 from datetime import datetime, timezone
+from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 
 from app.api.dependencies import (
     CsrfCookieName,
@@ -27,10 +29,12 @@ from app.api.schemas import (
     ConsentAgreementRequest,
     ConsentVersionCreateRequest,
     ConsentWithdrawalRequest,
+    ResearchSubmissionRequest,
     UserLoginRequest,
 )
 from app.config import Settings
 from app.engine.crypto import GeneratePseudonym
+from app.engine.rules import DescribeOutcome
 from app.repo.audit import RecordAuditEvent, VerifyAuditChain
 from app.repo.auth import (
     ClearFailedLogins,
@@ -43,6 +47,8 @@ from app.repo.auth import (
     VerifyUserPassword,
 )
 from app.repo.database import DbSession
+from app.repo.decisions import ListPolicyDecisions
+from app.services.submissions import ProcessSubmission
 
 # RequireCsrf runs for every API route; it only checks state-changing methods (bug H2)
 ApiRouter = APIRouter(prefix="/api", dependencies=[Depends(RequireCsrf)])
@@ -227,7 +233,43 @@ def WithdrawSubjectConsent(request: Request, WithdrawalData: ConsentWithdrawalRe
     return {"Message": "Consent withdrawn successfully", "RowsUpdated": RowsAffected}
 
 
-# 3. AUDIT LOG & INTEGRITY VERIFICATION (FR-7)
+# 3. RESEARCH SUBMISSIONS (FR-2, FR-3, FR-4)
+
+@ApiRouter.post("/submissions/submit")
+@ApiLimiter.limit(SensitiveLimit)
+def SubmitResearchData(request: Request, SubmissionData: ResearchSubmissionRequest, ActiveUser=Depends(RequirePermission("SUBMIT"))):
+    Result = ProcessSubmission(SubmissionData, ActiveUser)
+    return {"Message": "Submission processed successfully", **Result}
+
+
+@ApiRouter.get("/submissions/list")
+def ListSubmissions(ActiveUser=Depends(RequirePermission("VIEW"))):
+    """Lists research submissions with pseudonyms only (no raw subject IDs, no clinical notes)."""
+    with DbSession() as Connection:
+        Rows = Connection.execute("""
+            SELECT SubmissionId, PseudonymId, Purpose, ConsentVersion, Age, ZipCode, Gender, SubmittedAt, Status
+            FROM Submissions ORDER BY SubmissionId DESC
+        """).fetchall()
+    return {"Submissions": [dict(Row) for Row in Rows]}
+
+
+# 4. EXPORT / DELETE WORKFLOW (FR-6)
+
+@ApiRouter.get("/decisions")
+def ListDecisions(
+    ActionType: Optional[Literal["SUBMISSION_CONSENT_CHECK", "EXPORT", "ERASURE", "RETENTION_PURGE"]] = None,
+    Decision: Optional[Literal["ALLOW", "DENY", "FLAG"]] = None,
+    Limit: int = Query(100, ge=1, le=500),
+    ActiveUser=Depends(RequirePermission("HISTORY"))
+):
+    """Decision history with severity and recommended action for each result (M7)."""
+    Decisions = ListPolicyDecisions(ActionType=ActionType, Decision=Decision, Limit=Limit)
+    for Item in Decisions:
+        Item.update(DescribeOutcome(Item["RuleName"], Item["Decision"]))
+    return {"Decisions": Decisions}
+
+
+# 5. AUDIT LOG & INTEGRITY VERIFICATION (FR-7)
 
 @ApiRouter.get("/audit/logs")
 def GetAuditLogs(ActiveUser=Depends(RequirePermission("AUDIT"))):
@@ -247,7 +289,7 @@ def VerifyAuditLogIntegrity(ActiveUser=Depends(RequirePermission("AUDIT"))):
     return VerificationResult
 
 
-# 4. SYSTEM CONFIGURATION
+# 6. SYSTEM CONFIGURATION
 
 @ApiRouter.get("/config")
 def GetSystemConfig(ActiveUser=Depends(RequirePermission("CONFIG"))):

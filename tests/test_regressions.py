@@ -29,6 +29,20 @@ def Open(BugId):
     return pytest.mark.xfail(strict=True, reason=f"{BugId} not fixed yet")
 
 
+def ValidSubmission(**Overrides):
+    Payload = {
+        "SubjectId": "subject-001",
+        "Purpose": "survey-analysis",
+        "ConsentVersion": "v1.0",
+        "Age": 30,
+        "ZipCode": "10001",
+        "Gender": "M",
+        "ClinicalNotes": "Regression test notes.",
+    }
+    Payload.update(Overrides)
+    return Payload
+
+
 # ---------------------------------------------------------------- Phase 1: critical
 
 def test_C1_InvalidConsentVersionIsRejectedAndDoesNotLockDatabase(FreshClient):
@@ -179,6 +193,14 @@ def test_L6_DefaultDatabaseLivesInsideTheRepository():
 
 # ---------------------------------------------------------------- Phase 3: validation and consent integrity
 
+def test_M1_DuplicateSubmissionIsRejected(FreshClient):
+    LoginAs(FreshClient, "operator")
+    Payload = ValidSubmission(ClinicalNotes="Duplicate check.")
+    assert FreshClient.post("/api/submissions/submit", json=Payload).status_code == 200
+    Second = FreshClient.post("/api/submissions/submit", json=Payload)
+    assert Second.status_code == 409
+    assert Second.json()["detail"]["ErrorCode"] == "ERR_DUPLICATE_SUBMISSION"
+
 
 def test_M2_SecondActiveConsentForSameVersionIsRejected(FreshClient):
     LoginAs(FreshClient, "operator")
@@ -187,11 +209,29 @@ def test_M2_SecondActiveConsentForSameVersionIsRejected(FreshClient):
     assert Response.json()["detail"]["ErrorCode"] == "ERR_CONSENT_EXISTS"
 
 
+def test_M2_ReconsentUnderNewVersionSupersedesOldVersion(FreshClient):
+    LoginAs(FreshClient, "operator")
+    Response = FreshClient.post("/api/consent/agree", json={"SubjectId": "subject-001", "ConsentVersion": "v2.0", "Purpose": "survey-analysis"})
+    assert Response.status_code == 200
+    assert Response.json()["SupersededVersion"] == "v1.0"
+    Old = FreshClient.post("/api/submissions/submit", json=ValidSubmission(ConsentVersion="v1.0", ClinicalNotes="old version"))
+    assert Old.status_code == 403
+    assert Old.json()["detail"]["Rule"] == "R-VERSION-MISMATCH"
+    New = FreshClient.post("/api/submissions/submit", json=ValidSubmission(ConsentVersion="v2.0", ClinicalNotes="new version"))
+    assert New.status_code == 200
+
+
 def test_M3_WithdrawingConsentThatDoesNotExistReturns404(FreshClient):
     LoginAs(FreshClient, "operator")
     Response = FreshClient.post("/api/consent/withdraw", json={"SubjectId": "nobody-here", "Purpose": "survey-analysis"})
     assert Response.status_code == 404
     assert Response.json()["detail"]["ErrorCode"] == "ERR_CONSENT_NOT_FOUND"
+
+
+def test_M5_ZipCodeWithMarkupIsRejected(FreshClient):
+    LoginAs(FreshClient, "operator")
+    Response = FreshClient.post("/api/submissions/submit", json=ValidSubmission(ZipCode="<b>x</b>"))
+    assert Response.status_code == 422
 
 
 def test_M6_ConsentVersionsCanBeListedAndAddedByAdmin(FreshClient):
