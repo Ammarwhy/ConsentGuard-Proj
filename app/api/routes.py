@@ -52,7 +52,7 @@ from app.repo.auth import (
 from app.repo.database import DbSession
 from app.repo.decisions import ListPolicyDecisions
 from app.services.erasure import EraseSubject, PurgeExpiredRecords
-from app.services.exports import BuildSanitizedExport
+from app.services.exports import BuildSanitizedExport, ExportToCsv
 from app.services.imports import ImportSubmissions
 from app.services.submissions import ProcessSubmission
 
@@ -272,6 +272,23 @@ def ListSubmissions(ActiveUser=Depends(RequirePermission("VIEW"))):
 @ApiLimiter.limit(SensitiveLimit)
 def ExportSubmissions(request: Request, Purpose: PurposeType, ActiveUser=Depends(RequirePermission("EXPORT"))):
     return BuildSanitizedExport(Purpose, ActiveUser)
+
+
+@ApiRouter.get("/submissions/export.csv")
+@ApiLimiter.limit(SensitiveLimit)
+def DownloadExportReport(request: Request, Purpose: PurposeType, ActiveUser=Depends(RequirePermission("EXPORT"))):
+    """The same sanitized export as a downloadable CSV report (M10)."""
+    Result = BuildSanitizedExport(Purpose, ActiveUser, Format="CSV")
+    FileName = f"consentguard-{Purpose}-{datetime.now(timezone.utc):%Y%m%d}.csv"
+    return Response(
+        content=ExportToCsv(Result),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{FileName}"',
+            "X-Suppressed-Records": str(Result["SuppressedCount"]),
+            "X-Expired-Records-Excluded": str(Result["ExpiredRecordsExcluded"]),
+        }
+    )
 
 
 @ApiRouter.post("/subjects/erase")

@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+
+{% block Title %}Login - ConsentGuard{% endblock %}
+
+{% block Content %}
+<div class="Card" style="max-width: 420px; margin: 40px auto;">
+    <h2>System Login</h2>
+    <form id="LoginForm" onsubmit="HandleLogin(event)">
+        <label for="UsernameInput">Username</label>
+        <input type="text" id="UsernameInput" required autocomplete="username" placeholder="e.g. operator, admin, viewer">
+
+        <label for="PasswordInput">Password</label>
+        <input type="password" id="PasswordInput" required autocomplete="current-password" placeholder="Password">
+
+        <button type="submit" id="LoginButton">Sign In</button>
+    </form>
+    <div style="font-size: 13px; color: #666; margin-top: 16px;">
+        <p><strong>Demo Accounts:</strong></p>
+        <div>Admin: <code>admin</code> / <code>AdminPass123</code></div>
+        <div>Operator: <code>operator</code> / <code>OperatorPass123</code></div>
+        <div>Viewer: <code>viewer</code> / <code>ViewerPass123</code></div>
+    </div>
+</div>
+{% endblock %}
+
+{% block ExtraScripts %}
+<script>
+async function HandleLogin(event) {
+    event.preventDefault();
+    const Username = document.getElementById("UsernameInput").value;
+    const Password = document.getElementById("PasswordInput").value;
+
+    try {
+        const Response = await fetch("/api/auth/login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ Username: Username, Password: Password })
+        });
+        const Data = await Response.json();
+        if (Response.ok) {
+            window.location.href = "/dashboard";
+        } else {
+            ShowNotice(Data.detail ? Data.detail.Message : "Invalid login credentials", true);
+        }
+    } catch (err) {
+        ShowNotice("Network error during login", true);
+    }
+}
+</script>
+{% endblock %}
+

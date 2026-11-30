@@ -1,0 +1,151 @@
+{% extends "base.html" %}
+
+{% block Title %}Consent Management - ConsentGuard{% endblock %}
+
+{% block Content %}
+<div class="Card">
+    <h2>Record Participant Consent</h2>
+    <p>Consent is stored per-purpose and linked to a specific consent document version.</p>
+    <form id="ConsentForm" onsubmit="HandleConsent(event)">
+        <label for="SubjectId">Subject Identifier (Hospital or External ID)</label>
+        <input type="text" id="SubjectId" required placeholder="e.g. subject-101">
+
+        <label for="ConsentVersion">Consent Document Version</label>
+        <select id="ConsentVersion">
+            <option value="">Loading versions...</option>
+        </select>
+
+        <label for="Purpose">Permitted Research Purpose</label>
+        <select id="Purpose">
+            <option value="survey-analysis">survey-analysis</option>
+            <option value="clinical-observation">clinical-observation</option>
+            <option value="behavioural-study">behavioural-study</option>
+        </select>
+
+        <button type="submit">Register Active Consent</button>
+    </form>
+</div>
+
+{% if Can(User, 'CONFIG') %}
+<div class="Card">
+    <h2>Publish New Consent Version (Admin)</h2>
+    <p>Existing versions are never edited. Subjects who re-consent under a new version have their old consent marked SUPERSEDED.</p>
+    <form id="VersionForm" onsubmit="HandleNewVersion(event)">
+        <label for="NewVersionId">Version ID</label>
+        <input type="text" id="NewVersionId" required maxlength="20" pattern="[A-Za-z0-9_.\-]+" placeholder="e.g. v3.0">
+
+        <label for="NewVersionTitle">Title</label>
+        <input type="text" id="NewVersionTitle" required minlength="3" maxlength="120">
+
+        <label for="NewVersionText">Consent Text</label>
+        <textarea id="NewVersionText" rows="3" required minlength="10" maxlength="5000"></textarea>
+
+        <button type="submit">Publish Version</button>
+    </form>
+</div>
+{% endif %}
+
+<div class="Card">
+    <h2>Withdraw Consent</h2>
+    <p>Withdrawal immediately instructs the Decision Engine to block any further processing or export for this subject.</p>
+    <form id="WithdrawForm" onsubmit="HandleWithdraw(event)">
+        <label for="WithdrawSubjectId">Subject Identifier</label>
+        <input type="text" id="WithdrawSubjectId" required placeholder="e.g. subject-101">
+
+        <label for="WithdrawPurpose">Purpose to Revoke</label>
+        <select id="WithdrawPurpose">
+            <option value="survey-analysis">survey-analysis</option>
+            <option value="clinical-observation">clinical-observation</option>
+            <option value="behavioural-study">behavioural-study</option>
+        </select>
+
+        <button type="submit" style="background-color: #c5221f;">Revoke Consent</button>
+    </form>
+</div>
+{% endblock %}
+
+{% block ExtraScripts %}
+<script>
+async function HandleConsent(event) {
+    event.preventDefault();
+    const Payload = {
+        SubjectId: document.getElementById("SubjectId").value,
+        ConsentVersion: document.getElementById("ConsentVersion").value,
+        Purpose: document.getElementById("Purpose").value
+    };
+
+    try {
+        const Response = await ApiFetch("/api/consent/agree", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(Payload)
+        });
+        const Data = await Response.json();
+        if (Response.ok) {
+            const Superseded = Data.SupersededVersion ? ` (replaces version ${Data.SupersededVersion}, now SUPERSEDED)` : "";
+            ShowNotice(`Consent registered successfully. Pseudonym: ${Data.PseudonymId}${Superseded}`, false);
+            document.getElementById("ConsentForm").reset();
+        } else {
+            ShowNotice(Data.detail ? Data.detail.Message : "Failed to record consent", true);
+        }
+    } catch (err) {
+        ShowNotice("Network error recording consent", true);
+    }
+}
+
+async function HandleNewVersion(event) {
+    event.preventDefault();
+    const Payload = {
+        VersionId: document.getElementById("NewVersionId").value,
+        Title: document.getElementById("NewVersionTitle").value,
+        ContentText: document.getElementById("NewVersionText").value
+    };
+    try {
+        const Response = await ApiFetch("/api/consent/versions", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(Payload)
+        });
+        const Data = await Response.json();
+        if (Response.ok) {
+            ShowNotice(`Consent version ${Data.VersionId} published.`, false);
+            document.getElementById("VersionForm").reset();
+            LoadConsentVersions("ConsentVersion");
+        } else {
+            ShowNotice(Data.detail && Data.detail.Message ? Data.detail.Message : "Failed to publish version", true);
+        }
+    } catch (err) {
+        ShowNotice("Network error publishing version", true);
+    }
+}
+
+async function HandleWithdraw(event) {
+    event.preventDefault();
+    const Payload = {
+        SubjectId: document.getElementById("WithdrawSubjectId").value,
+        Purpose: document.getElementById("WithdrawPurpose").value
+    };
+    // High-impact action: blocks all further processing for this subject and purpose (M8)
+    if (!confirm(`Withdraw consent for "${Payload.SubjectId}" (${Payload.Purpose})? Further processing will be blocked.`)) return;
+
+    try {
+        const Response = await ApiFetch("/api/consent/withdraw", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(Payload)
+        });
+        const Data = await Response.json();
+        if (Response.ok) {
+            ShowNotice(`Consent withdrawn successfully. (${Data.RowsUpdated} record updated)`, false);
+            document.getElementById("WithdrawForm").reset();
+        } else {
+            ShowNotice(Data.detail ? Data.detail.Message : "Failed to withdraw consent", true);
+        }
+    } catch (err) {
+        ShowNotice("Network error withdrawing consent", true);
+    }
+}
+window.addEventListener("DOMContentLoaded", () => LoadConsentVersions("ConsentVersion"));
+</script>
+{% endblock %}
+

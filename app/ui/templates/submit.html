@@ -1,0 +1,157 @@
+{% extends "base.html" %}
+
+{% block Title %}Submit Research Data - ConsentGuard{% endblock %}
+
+{% block Content %}
+<div class="Card">
+    <h2>Submit Research Participant Record</h2>
+    <p>
+        The server verifies consent for the stated purpose before accepting data.
+        Raw identifiers are converted to deterministic pseudonyms, and clinical notes are encrypted using AES-256-GCM.
+    </p>
+
+    <div id="DecisionNotice" style="display:none; padding:12px; border-radius:4px; margin-bottom:16px;"></div>
+
+    <form id="SubmitDataForm" onsubmit="HandleSubmission(event)">
+        <label for="SubjectId">Subject Identifier</label>
+        <input type="text" id="SubjectId" required placeholder="e.g. subject-001">
+
+        <label for="Purpose">Study Purpose</label>
+        <select id="Purpose">
+            <option value="survey-analysis">survey-analysis</option>
+            <option value="clinical-observation">clinical-observation</option>
+            <option value="behavioural-study">behavioural-study</option>
+        </select>
+
+        <label for="ConsentVersion">Consent Document Version</label>
+        <select id="ConsentVersion">
+            <option value="">Loading versions...</option>
+        </select>
+
+        <label for="Age">Age (Years)</label>
+        <input type="number" id="Age" min="18" max="120" required value="30">
+
+        <label for="ZipCode">ZIP Code / Postal Area</label>
+        <input type="text" id="ZipCode" required value="10001" minlength="3" maxlength="10" pattern="[A-Za-z0-9 \-]+">
+
+        <label for="Gender">Gender</label>
+        <select id="Gender">
+            <option value="M">Male</option>
+            <option value="F">Female</option>
+            <option value="Other">Other</option>
+        </select>
+
+        <label for="ClinicalNotes">Clinical Notes (Sensitive Field - Encrypted at Rest)</label>
+        <textarea id="ClinicalNotes" rows="4" required placeholder="Enter clinical observations here..."></textarea>
+
+        <button type="submit">Submit to Privacy Pipeline</button>
+    </form>
+</div>
+
+<div class="Card">
+    <h2>Import Submissions from a JSON File</h2>
+    <p>
+        Accepts one <code>.json</code> file (max 256 KB, 500 rows) shaped as <code>{"Submissions": [ ... ]}</code>.
+        The server checks the file type, size and structure, then validates every row and runs it through the same
+        consent, pseudonymization and encryption pipeline. Try <code>fixtures/import_sample.json</code>.
+    </p>
+    <form id="ImportForm" onsubmit="HandleImport(event)">
+        <label for="ImportFile">JSON file</label>
+        <input type="file" id="ImportFile" accept=".json,application/json" required>
+        <button type="submit">Validate &amp; Import</button>
+    </form>
+    <div id="ImportResults" class="ResultPanel" style="display: none;">
+        <div id="ImportSummary"></div>
+        <table>
+            <thead><tr><th>Row</th><th>Result</th><th>Rule / Problem</th></tr></thead>
+            <tbody id="ImportRowsBody"></tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}
+
+{% block ExtraScripts %}
+<script>
+async function HandleSubmission(event) {
+    event.preventDefault();
+    const Notice = document.getElementById("DecisionNotice");
+    Notice.style.display = "none";
+
+    const Payload = {
+        SubjectId: document.getElementById("SubjectId").value,
+        Purpose: document.getElementById("Purpose").value,
+        ConsentVersion: document.getElementById("ConsentVersion").value,
+        Age: parseInt(document.getElementById("Age").value, 10),
+        ZipCode: document.getElementById("ZipCode").value,
+        Gender: document.getElementById("Gender").value,
+        ClinicalNotes: document.getElementById("ClinicalNotes").value
+    };
+
+    try {
+        const Response = await ApiFetch("/api/submissions/submit", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(Payload)
+        });
+        const Data = await Response.json();
+
+        Notice.style.display = "block";
+        if (Response.ok) {
+            Notice.style.backgroundColor = "#e6f4ea";
+            Notice.style.color = "#137333";
+            Notice.innerHTML = `<strong>Submission Accepted</strong><br>
+                               Pseudonym: <code>${EscapeHtml(Data.PseudonymId)}</code><br>
+                               Decision: ${EscapeHtml(Data.Decision.Decision)} (${EscapeHtml(Data.Decision.RuleName)}) - ${EscapeHtml(Data.Decision.Reason)}`;
+            document.getElementById("SubmitDataForm").reset();
+        } else {
+            Notice.style.backgroundColor = "#fce8e6";
+            Notice.style.color = "#c5221f";
+            const Detail = Data.detail || {};
+            Notice.innerHTML = `<strong>Processing Denied</strong><br>
+                               Rule: ${EscapeHtml(Detail.Rule || "Validation Error")}<br>
+                               Reason: ${EscapeHtml(Detail.Reason || Detail.Message || JSON.stringify(Detail))}`;
+        }
+    } catch (err) {
+        ShowNotice("Network error during submission", true);
+    }
+}
+async function HandleImport(event) {
+    event.preventDefault();
+    const FileInput = document.getElementById("ImportFile");
+    if (!FileInput.files.length) return;
+    const Form = new FormData();
+    Form.append("File", FileInput.files[0]);
+    try {
+        const Response = await ApiFetch("/api/submissions/import", { method: "POST", body: Form });
+        const Data = await Response.json();
+        if (!Response.ok) {
+            ShowNotice(Data.detail && Data.detail.Message ? Data.detail.Message : "Import rejected", true);
+            return;
+        }
+        document.getElementById("ImportResults").style.display = "block";
+        document.getElementById("ImportSummary").innerHTML = `<strong>${EscapeHtml(Data.TotalRows)} rows:</strong>
+            ${EscapeHtml(Data.Accepted)} accepted, ${EscapeHtml(Data.Denied)} denied by policy,
+            ${EscapeHtml(Data.Duplicates)} duplicates, ${EscapeHtml(Data.Invalid)} invalid`;
+        const Body = document.getElementById("ImportRowsBody");
+        Body.innerHTML = "";
+        Data.Rows.forEach(Item => {
+            const Detail = Item.Errors
+                ? Item.Errors.map(Problem => `${Problem.Field}: ${Problem.Problem}`).join("; ")
+                : `${Item.Rule || ""} ${Item.Reason ? "- " + Item.Reason : ""}`;
+            const Badge = Item.Status === "ACCEPTED" ? "StatusAllow" : (Item.Status === "DUPLICATE" ? "StatusFlag" : "StatusDeny");
+            const Row = document.createElement("tr");
+            Row.innerHTML = `<td>${EscapeHtml(Item.Row)}</td>
+                <td><span class="StatusBadge ${Badge}">${EscapeHtml(Item.Status)}</span></td>
+                <td>${EscapeHtml(Detail)}</td>`;
+            Body.appendChild(Row);
+        });
+        document.getElementById("ImportForm").reset();
+    } catch (err) {
+        ShowNotice("Network error during import", true);
+    }
+}
+
+window.addEventListener("DOMContentLoaded", () => LoadConsentVersions("ConsentVersion"));
+</script>
+{% endblock %}
+

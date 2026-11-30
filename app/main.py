@@ -1,11 +1,14 @@
-#FastAPI Main Application entry point where we mount API routes and error handlers.
+#FastAPI Main Application entry point where we mount API routes, template rendering, and error handlers.
 
 
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, HTMLResponse, RedirectResponse
+from fastapi.templating import Jinja2Templates
+from fastapi.staticfiles import StaticFiles
+from pathlib import Path
 
 from slowapi.errors import RateLimitExceeded
 
@@ -13,7 +16,15 @@ from app.api.routes import ApiRouter
 from app.api.ratelimit import ApiLimiter
 from app.api.bodylimit import BodySizeLimitMiddleware
 from app.repo.database import InitializeDatabase
+from app.api.dependencies import GetCurrentUser
 from app.services import ServiceError
+from app.engine.rules import CheckRolePermission
+
+AppFolder = Path(__file__).resolve().parent
+TemplatesFolder = AppFolder / "ui" / "templates"
+StaticFolder = AppFolder / "ui" / "static"
+
+Templates = Jinja2Templates(directory=str(TemplatesFolder))
 
 @asynccontextmanager
 async def Lifespan(App):
@@ -29,6 +40,9 @@ Application = FastAPI(
     description="Privacy-enforcing research data collection platform",
     version="1.0.0"
 )
+
+# Mount static files folder
+Application.mount("/static", StaticFiles(directory=str(StaticFolder)), name="static")
 
 # Mount API router
 Application.include_router(ApiRouter)
@@ -75,3 +89,53 @@ async def GlobalExceptionHandler(request: Request, exc: Exception):
         status_code=500,
         content={"ErrorCode": "ERR_INTERNAL_500", "Message": "An internal server error occurred."}
     )
+
+
+# UI Routes
+# Pages use the same permission table as the API (app/engine/rules.py), so the navigation bar only shows
+# what a role can use, and a page is not even rendered for a user who lacks its permission.
+
+def UserCan(ActiveUser, Action):
+    return bool(ActiveUser) and CheckRolePermission(ActiveUser.get("Role"), Action)["Decision"] == "ALLOW"
+
+
+Templates.env.globals["Can"] = UserCan
+
+
+def RenderPage(request: Request, TemplateName, RequiredAction=None):
+    ActiveUser = GetCurrentUser(request)
+    if RequiredAction and not ActiveUser:
+        return RedirectResponse("/login", status_code=303)
+    if RequiredAction and not UserCan(ActiveUser, RequiredAction):
+        return Templates.TemplateResponse(request=request, name="forbidden.html", context={"User": ActiveUser}, status_code=403)
+    return Templates.TemplateResponse(request=request, name=TemplateName, context={"User": ActiveUser})
+
+
+@Application.get("/", response_class=HTMLResponse)
+def IndexPage(request: Request):
+    return RenderPage(request, "index.html")
+
+
+@Application.get("/login", response_class=HTMLResponse)
+def LoginPage(request: Request):
+    return RenderPage(request, "login.html")
+
+
+@Application.get("/dashboard", response_class=HTMLResponse)
+def DashboardPage(request: Request):
+    return RenderPage(request, "dashboard.html", "VIEW")
+
+
+@Application.get("/consent", response_class=HTMLResponse)
+def ConsentPage(request: Request):
+    return RenderPage(request, "consent.html", "CONSENT")
+
+
+@Application.get("/submit", response_class=HTMLResponse)
+def SubmitPage(request: Request):
+    return RenderPage(request, "submit.html", "SUBMIT")
+
+
+@Application.get("/audit", response_class=HTMLResponse)
+def AuditPage(request: Request):
+    return RenderPage(request, "audit.html", "AUDIT")

@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+
+{% block Title %}ConsentGuard - Home{% endblock %}
+
+{% block Content %}
+<div class="Card">
+    <h2>Privacy-Preserving Research Data Platform</h2>
+    <p>
+        ConsentGuard enforces data protection and privacy rules server-side before research submissions
+        are accepted, encrypted, or analyzed.
+    </p>
+
+    <h3>Active Security Controls</h3>
+    <ul>
+        <li><strong>Versioned Consent:</strong> Data cannot be processed without active consent for the exact stated purpose.</li>
+        <li><strong>Data Minimization:</strong> Requests with extra or unexpected fields are strictly rejected.</li>
+        <li><strong>Pseudonymous IDs:</strong> Raw identifiers are hashed into HMAC-SHA256 pseudonyms.</li>
+        <li><strong>Field-Level Encryption:</strong> Sensitive clinical notes are encrypted using AES-256-GCM.</li>
+        <li><strong>Role-Based Access Control:</strong> Server-side checks on every endpoint.</li>
+        <li><strong>k-Anonymity & Retention:</strong> Outlier demographic combinations and expired records are guarded during export.</li>
+        <li><strong>Tamper-Evident Audit Chain:</strong> All events form a cryptographic hash chain backed by SQLite immutability triggers.</li>
+    </ul>
+
+    {% if not User %}
+        <p style="margin-top: 24px;">
+            <a href="/login" style="display: inline-block; background-color: #1a73e8; color: white; padding: 10px 18px; border-radius: 4px; text-decoration: none;">Login to Access Portal</a>
+        </p>
+    {% endif %}
+</div>
+{% endblock %}
+

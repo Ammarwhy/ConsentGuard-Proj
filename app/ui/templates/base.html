@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block Title %}ConsentGuard{% endblock %}</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <header>
+        <a href="/" class="BrandTitle">ConsentGuard</a>
+        <nav>
+            <a href="/">Home</a>
+            {% if User %}
+                <a href="/dashboard">Dashboard</a>
+                {% if Can(User, 'CONSENT') %}<a href="/consent">Consent</a>{% endif %}
+                {% if Can(User, 'SUBMIT') %}<a href="/submit">Submit Data</a>{% endif %}
+                {% if Can(User, 'AUDIT') %}<a href="/audit">Audit Log</a>{% endif %}
+                <span style="font-size: 13px; color: #666; margin-left: 10px;">User: {{ User.Username }} ({{ User.Role }})</span>
+                <a href="#" onclick="PerformLogout()" style="margin-left: 12px; color: #c5221f;">Logout</a>
+            {% else %}
+                <a href="/login">Login</a>
+            {% endif %}
+            <button type="button" class="NightVisionBtn" onclick="ToggleNightVision()" id="NightVisionToggle">Night Vision: Off</button>
+        </nav>
+    </header>
+
+    <div class="MainContainer">
+        <div id="NotificationAlert" class="NotificationBox"></div>
+        {% block Content %}{% endblock %}
+    </div>
+
+    <script>
+        function ApplyStoredTheme() {
+            const IsNight = localStorage.getItem("ConsentGuardNightVision") === "true";
+            if (IsNight) {
+                document.body.classList.add("NightVision");
+                const Btn = document.getElementById("NightVisionToggle");
+                if (Btn) Btn.innerText = "Night Vision: On";
+            }
+        }
+
+        function ToggleNightVision() {
+            const Body = document.body;
+            Body.classList.toggle("NightVision");
+            const IsActive = Body.classList.contains("NightVision");
+            localStorage.setItem("ConsentGuardNightVision", IsActive ? "true" : "false");
+            const Btn = document.getElementById("NightVisionToggle");
+            if (Btn) {
+                Btn.innerText = IsActive ? "Night Vision: On" : "Night Vision: Off";
+            }
+        }
+
+        window.addEventListener("DOMContentLoaded", ApplyStoredTheme);
+
+        // Escapes any server-provided value before it is placed inside innerHTML (prevents stored XSS, bug C2).
+        // Every ${...} that ends up in innerHTML must go through this helper.
+        function EscapeHtml(Value) {
+            return String(Value === null || Value === undefined ? "" : Value)
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;")
+                .replace(/"/g, "&quot;")
+                .replace(/'/g, "&#39;");
+        }
+
+        function ReadCookie(Name) {
+            const Match = document.cookie.split("; ").find(Part => Part.startsWith(Name + "="));
+            return Match ? decodeURIComponent(Match.split("=")[1]) : "";
+        }
+
+        // Every API call goes through ApiFetch. For state-changing requests it copies the CSRF cookie
+        // into the X-CSRF-Token header, which the server checks (bug H2).
+        function ApiFetch(Url, Options = {}) {
+            const Method = (Options.method || "GET").toUpperCase();
+            const Headers = Object.assign({}, Options.headers || {});
+            if (!["GET", "HEAD", "OPTIONS"].includes(Method)) {
+                Headers["X-CSRF-Token"] = ReadCookie("ConsentGuardCsrf");
+            }
+            return fetch(Url, Object.assign({}, Options, { headers: Headers, credentials: "same-origin" }));
+        }
+
+        // Fills a <select> with the consent document versions published by the admin
+        async function LoadConsentVersions(SelectId) {
+            const Select = document.getElementById(SelectId);
+            if (!Select) return;
+            try {
+                const Response = await ApiFetch("/api/consent/versions");
+                if (!Response.ok) return;
+                const Data = await Response.json();
+                Select.innerHTML = "";
+                Data.Versions.forEach(Version => {
+                    const Option = document.createElement("option");
+                    Option.value = Version.VersionId;
+                    Option.textContent = `${Version.VersionId} - ${Version.Title}`;
+                    Select.appendChild(Option);
+                });
+            } catch (err) {
+                console.error("Could not load consent versions", err);
+            }
+        }
+
+        function ShowNotice(MessageText, IsError) {
+            const Box = document.getElementById("NotificationAlert");
+            Box.style.display = "block";
+            Box.innerText = MessageText;
+            if (IsError) {
+                Box.style.backgroundColor = "#fce8e6";
+                Box.style.color = "#c5221f";
+            } else {
+                Box.style.backgroundColor = "#e6f4ea";
+                Box.style.color = "#137333";
+            }
+        }
+
+        async function PerformLogout() {
+            try {
+                const Response = await ApiFetch("/api/auth/logout", { method: "POST" });
+                if (Response.ok) {
+                    window.location.href = "/login";
+                }
+            } catch (err) {
+                console.error("Logout error:", err);
+            }
+        }
+    </script>
+    {% block ExtraScripts %}{% endblock %}
+</body>
+</html>
+

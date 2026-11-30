@@ -1,0 +1,217 @@
+{% extends "base.html" %}
+
+{% block Title %}Audit Log & Verification - ConsentGuard{% endblock %}
+
+{% block Content %}
+<div class="Card">
+    <div style="display: flex; justify-content: space-between; align-items: center;">
+        <div>
+            <h2>Tamper-Evident Audit Trail</h2>
+            <p>Every administrative action and security verdict is logged in a cryptographic hash chain.</p>
+        </div>
+        <div>
+            <button type="button" onclick="RunChainVerification()" style="width: auto; padding: 8px 16px;">Verify Log Integrity</button>
+        </div>
+    </div>
+
+    <div id="VerificationBox" style="display: none; padding: 12px; border-radius: 4px; margin-bottom: 16px;"></div>
+
+    <table>
+        <thead>
+            <tr>
+                <th>ID</th>
+                <th>Timestamp</th>
+                <th>Actor</th>
+                <th>Role</th>
+                <th>Action</th>
+                <th>Verdict</th>
+                <th>Current Hash (SHA-256)</th>
+            </tr>
+        </thead>
+        <tbody id="AuditTableBody">
+            <tr><td colspan="7">Loading audit trail...</td></tr>
+        </tbody>
+    </table>
+</div>
+
+<div class="Card">
+    <h2>Data Protection Actions (Admin)</h2>
+    <p>Both actions permanently delete research records and are written to the audit log.</p>
+
+    <form id="EraseForm" onsubmit="HandleErase(event)">
+        <label for="EraseSubjectId">Right to erasure: subject identifier</label>
+        <input type="text" id="EraseSubjectId" required placeholder="e.g. subject-001" pattern="[A-Za-z0-9_.:\-]+">
+        <button type="submit" class="InlineButton DangerButton">Erase Subject Data</button>
+    </form>
+
+    <div style="margin-top: 16px;">
+        <button type="button" class="InlineButton DangerButton" onclick="HandlePurge()">Purge Records Past Retention Window</button>
+    </div>
+</div>
+
+<div class="Card">
+    <h2>System Privacy Thresholds (Admin)</h2>
+    <form id="ConfigForm" onsubmit="HandleConfigUpdate(event)">
+        <label for="RetentionDaysInput">Retention Window (Days)</label>
+        <input type="number" id="RetentionDaysInput" min="1" max="3650" value="90">
+
+        <label for="KThresholdInput">k-Anonymity Group Threshold</label>
+        <input type="number" id="KThresholdInput" min="1" max="20" value="3">
+
+        <button type="submit" style="width: auto; padding: 8px 18px;">Update Policy Thresholds</button>
+    </form>
+</div>
+{% endblock %}
+
+{% block ExtraScripts %}
+<script>
+async function LoadAuditLogs() {
+    try {
+        const Response = await ApiFetch("/api/audit/logs");
+        if (Response.status === 403 || Response.status === 401) {
+            ShowNotice("Administrator privilege required to inspect audit logs", true);
+            return;
+        }
+        const Data = await Response.json();
+        const Body = document.getElementById("AuditTableBody");
+        Body.innerHTML = "";
+
+        if (!Data.AuditLogs || Data.AuditLogs.length === 0) {
+            Body.innerHTML = "<tr><td colspan='7'>No audit records present.</td></tr>";
+            return;
+        }
+
+        Data.AuditLogs.forEach(Item => {
+            const Row = document.createElement("tr");
+            const IsAllow = Item.Decision === "ALLOW";
+            Row.innerHTML = `
+                <td>${EscapeHtml(Item.LogId)}</td>
+                <td>${EscapeHtml(Item.Timestamp.replace("T", " ").substring(0, 19))}</td>
+                <td>${EscapeHtml(Item.ActorUsername)}</td>
+                <td>${EscapeHtml(Item.ActorRole)}</td>
+                <td><code>${EscapeHtml(Item.ActionType)}</code></td>
+                <td><span class="StatusBadge ${IsAllow ? 'StatusAllow' : 'StatusDeny'}">${EscapeHtml(Item.Decision)}</span></td>
+                <td><small style="font-family: monospace;">${EscapeHtml(Item.CurrentHash.substring(0, 18))}...</small></td>
+            `;
+            Body.appendChild(Row);
+        });
+    } catch (err) {
+        ShowNotice("Error retrieving audit trail", true);
+    }
+}
+
+async function RunChainVerification() {
+    const Box = document.getElementById("VerificationBox");
+    try {
+        const Response = await ApiFetch("/api/audit/verify", { method: "POST" });
+        const Data = await Response.json();
+        Box.style.display = "block";
+        if (Data.IsValid) {
+            Box.style.backgroundColor = "#e6f4ea";
+            Box.style.color = "#137333";
+            Box.innerHTML = `<strong>Verification Successful:</strong> Cryptographic hash chain is intact across all ${EscapeHtml(Data.TotalEntries)} recorded events. No tampering detected.`;
+        } else {
+            Box.style.backgroundColor = "#fce8e6";
+            Box.style.color = "#c5221f";
+            Box.innerHTML = `<strong>Tampering Detected:</strong> ${EscapeHtml(Data.ErrorMessage)} (Broken at LogId: ${EscapeHtml(Data.BrokenAtLogId)})`;
+        }
+        LoadAuditLogs();
+    } catch (err) {
+        ShowNotice("Network error running verification", true);
+    }
+}
+
+async function HandleErase(event) {
+    event.preventDefault();
+    const SubjectId = document.getElementById("EraseSubjectId").value;
+    if (!confirm(`Permanently delete all research data for "${SubjectId}" and withdraw their consent? This cannot be undone.`)) return;
+    try {
+        const Response = await ApiFetch("/api/subjects/erase", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ SubjectId: SubjectId, Confirm: true })
+        });
+        const Data = await Response.json();
+        if (Response.ok) {
+            ShowNotice(`Erased ${Data.PseudonymId}: ${Data.SubmissionsDeleted} submission(s) deleted, ${Data.ConsentsWithdrawn} consent(s) withdrawn.`, false);
+            document.getElementById("EraseForm").reset();
+            LoadAuditLogs();
+        } else {
+            ShowNotice(Data.detail && Data.detail.Message ? Data.detail.Message : "Erasure failed", true);
+        }
+    } catch (err) {
+        ShowNotice("Network error during erasure", true);
+    }
+}
+
+async function HandlePurge() {
+    if (!confirm("Permanently delete every record older than the retention window? This cannot be undone.")) return;
+    try {
+        const Response = await ApiFetch("/api/retention/purge", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ Confirm: true })
+        });
+        const Data = await Response.json();
+        if (Response.ok) {
+            ShowNotice(`Retention purge: ${Data.RecordsPurged} record(s) older than ${Data.RetentionDays} days deleted.`, false);
+            LoadAuditLogs();
+        } else {
+            ShowNotice(Data.detail && Data.detail.Message ? Data.detail.Message : "Purge failed", true);
+        }
+    } catch (err) {
+        ShowNotice("Network error during purge", true);
+    }
+}
+
+async function LoadConfigSettings() {
+    try {
+        const Response = await ApiFetch("/api/config");
+        if (Response.ok) {
+            const Data = await Response.json();
+            Data.Settings.forEach(Setting => {
+                if (Setting.ConfigKey === "RetentionDays") {
+                    document.getElementById("RetentionDaysInput").value = Setting.ConfigValue;
+                }
+                if (Setting.ConfigKey === "KThreshold") {
+                    document.getElementById("KThresholdInput").value = Setting.ConfigValue;
+                }
+            });
+        }
+    } catch (err) {
+        console.error("Config fetch error:", err);
+    }
+}
+
+async function HandleConfigUpdate(event) {
+    event.preventDefault();
+    const Retention = parseInt(document.getElementById("RetentionDaysInput").value, 10);
+    const KThresh = parseInt(document.getElementById("KThresholdInput").value, 10);
+    // High-impact action: changes what every later export releases (M8)
+    if (!confirm(`Set retention to ${Retention} days and k-anonymity threshold to ${KThresh}?`)) return;
+
+    try {
+        const Response = await ApiFetch("/api/config/update", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ RetentionDays: Retention, KThreshold: KThresh })
+        });
+        const Data = await Response.json();
+        if (Response.ok) {
+            ShowNotice("Thresholds updated and logged to audit trail", false);
+            LoadAuditLogs();
+        } else {
+            ShowNotice("Failed to update configuration", true);
+        }
+    } catch (err) {
+        ShowNotice("Error updating configuration", true);
+    }
+}
+
+window.addEventListener("DOMContentLoaded", () => {
+    LoadAuditLogs();
+    LoadConfigSettings();
+});
+</script>
+{% endblock %}
+

@@ -1,6 +1,10 @@
 """
 Sanitized export (FR-6): retention filter, then k-anonymity review with suppression of risky groups.
+The same result feeds the JSON export and the CSV report download.
 """
+
+import csv
+import io
 
 from app.engine.rules import AssessReidentificationRisk, CheckRetention, SplitByKAnonymity
 from app.repo.audit import RecordAuditEvent
@@ -9,6 +13,7 @@ from app.repo.decisions import RecordPolicyDecision
 from app.repo.settings import GetPolicySettings
 
 QuasiIdentifierFields = ["Age", "ZipCode", "Gender"]
+ExportColumns = ["SubmissionId", "PseudonymId", "Purpose", "Age", "ZipCode", "Gender", "SubmittedAt", "Status"]
 
 
 def BuildSanitizedExport(Purpose, ActiveUser, Format="JSON"):
@@ -65,3 +70,18 @@ def BuildSanitizedExport(Purpose, ActiveUser, Format="JSON"):
         "ReidentificationRisk": ReidVerdict,
         "SanitizedData": Releasable
     }
+
+
+def SafeCsvValue(Value):
+    # Spreadsheet apps execute cells starting with these characters as formulas (CSV injection)
+    Text = "" if Value is None else str(Value)
+    return "'" + Text if Text[:1] in ("=", "+", "-", "@", "\t", "\r") else Text
+
+
+def ExportToCsv(ExportResult):
+    Buffer = io.StringIO()
+    Writer = csv.writer(Buffer, lineterminator="\n")
+    Writer.writerow(ExportColumns)
+    for RowItem in ExportResult["SanitizedData"]:
+        Writer.writerow([SafeCsvValue(RowItem.get(Column)) for Column in ExportColumns])
+    return Buffer.getvalue()
