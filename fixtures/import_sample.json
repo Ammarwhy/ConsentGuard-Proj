@@ -1,0 +1,9 @@
+{
+  "_comment": "Safe synthetic import batch for the demo. Expected results: row 0 ACCEPTED, row 1 DENIED (R-CONSENT-WITHDRAWN), row 2 DUPLICATE of row 0, row 3 INVALID (ZipCode with markup, unexpected field).",
+  "Submissions": [
+    {"SubjectId": "subject-004", "Purpose": "survey-analysis", "ConsentVersion": "v1.0", "Age": 30, "ZipCode": "10001", "Gender": "M", "ClinicalNotes": "Imported: follow-up survey completed."},
+    {"SubjectId": "subject-002", "Purpose": "survey-analysis", "ConsentVersion": "v1.0", "Age": 34, "ZipCode": "10001", "Gender": "F", "ClinicalNotes": "Imported: subject has withdrawn consent."},
+    {"SubjectId": "subject-004", "Purpose": "survey-analysis", "ConsentVersion": "v1.0", "Age": 30, "ZipCode": "10001", "Gender": "M", "ClinicalNotes": "Imported: follow-up survey completed."},
+    {"SubjectId": "subject-005", "Purpose": "survey-analysis", "ConsentVersion": "v1.0", "Age": 30, "ZipCode": "<b>1</b>", "Gender": "M", "ClinicalNotes": "Imported: malformed row.", "Ssn": "000-00-0000"}
+  ]
+}

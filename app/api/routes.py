@@ -13,7 +13,7 @@ after the database transaction has committed.
 from datetime import datetime, timezone
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile, status
 
 from app.api.dependencies import (
     CsrfCookieName,
@@ -53,6 +53,7 @@ from app.repo.database import DbSession
 from app.repo.decisions import ListPolicyDecisions
 from app.services.erasure import EraseSubject, PurgeExpiredRecords
 from app.services.exports import BuildSanitizedExport
+from app.services.imports import ImportSubmissions
 from app.services.submissions import ProcessSubmission
 
 # RequireCsrf runs for every API route; it only checks state-changing methods (bug H2)
@@ -245,6 +246,13 @@ def WithdrawSubjectConsent(request: Request, WithdrawalData: ConsentWithdrawalRe
 def SubmitResearchData(request: Request, SubmissionData: ResearchSubmissionRequest, ActiveUser=Depends(RequirePermission("SUBMIT"))):
     Result = ProcessSubmission(SubmissionData, ActiveUser)
     return {"Message": "Submission processed successfully", **Result}
+
+
+@ApiRouter.post("/submissions/import")
+@ApiLimiter.limit(SensitiveLimit)
+def ImportResearchData(request: Request, File: UploadFile = File(...), ActiveUser=Depends(RequirePermission("SUBMIT"))):
+    """Imports a JSON file of submissions. Each row is validated and processed like a single submission."""
+    return ImportSubmissions(File.filename, File.content_type, File.file, ActiveUser)
 
 
 @ApiRouter.get("/submissions/list")

@@ -17,6 +17,33 @@ Submission = {"SubjectId": "subject-001", "Purpose": "survey-analysis", "Consent
               "Age": 30, "ZipCode": "10001", "Gender": "M", "ClinicalNotes": "Review fix test."}
 
 
+# R1: oversized bodies are refused before they are parsed (not after spooling the whole upload)
+
+def test_R1_OversizedImportIsRefusedFromContentLengthBeforeParsing(FreshClient):
+    LoginAs(FreshClient, "operator")
+    Huge = b"{" + b" " * (2 * 1024 * 1024) + b"}"
+    Response = FreshClient.post("/api/submissions/import", files={"File": ("big.json", Huge, "application/json")})
+    assert Response.status_code == 413
+    assert Response.json()["detail"]["ErrorCode"] == "ERR_BODY_TOO_LARGE"
+
+
+def test_R1_ChunkedBodyWithoutLengthIsCutOffWhileStreaming(FreshClient):
+    LoginAs(FreshClient, "operator")
+
+    def Chunks():
+        for _ in range(64):
+            yield b"x" * 4096  # 256 KB in total, no Content-Length header
+
+    Response = FreshClient.post("/api/consent/agree", content=Chunks(), headers={"Content-Type": "application/json"})
+    assert Response.status_code == 413
+    assert Response.json()["detail"]["ErrorCode"] == "ERR_BODY_TOO_LARGE"
+
+
+def test_R1_NormalRequestsStillWork(FreshClient):
+    LoginAs(FreshClient, "operator")
+    assert FreshClient.post("/api/submissions/submit", json=Submission).status_code == 200
+
+
 # R2: a withdrawal that commits during a submission must not let the submission through
 
 def test_R2_SubmissionWaitsForAConcurrentWithdrawal(FreshClient):

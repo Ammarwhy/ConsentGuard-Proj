@@ -299,6 +299,24 @@ def test_H5_ExportSuppressesRecordsThatFailKAnonymity(FreshClient):
     assert all(Row["Age"] != 77 for Row in Export["SanitizedData"])
 
 
+def test_H6_ImportAcceptsAValidJsonFile(FreshClient):
+    LoginAs(FreshClient, "operator")
+    Body = json.dumps({"Submissions": [ValidSubmission(ClinicalNotes="imported row")]}).encode()
+    Response = FreshClient.post("/api/submissions/import", files={"File": ("batch.json", io.BytesIO(Body), "application/json")})
+    assert Response.status_code == 200
+    assert Response.json()["Accepted"] == 1
+
+
+def test_H6_ImportRejectsWrongTypeOversizedAndMalformedFiles(FreshClient):
+    LoginAs(FreshClient, "operator")
+    WrongType = FreshClient.post("/api/submissions/import", files={"File": ("batch.csv", io.BytesIO(b"a,b"), "text/csv")})
+    assert WrongType.status_code == 400
+    Oversized = FreshClient.post("/api/submissions/import", files={"File": ("big.json", io.BytesIO(b"[" + b" " * 300_000 + b"]"), "application/json")})
+    assert Oversized.status_code == 413
+    Malformed = FreshClient.post("/api/submissions/import", files={"File": ("bad.json", io.BytesIO(b"{not json"), "application/json")})
+    assert Malformed.status_code == 400
+
+
 def test_M7_ExportDecisionsAreRecordedAndListed(FreshClient):
     LoginAs(FreshClient, "operator")
     FreshClient.get("/api/submissions/export", params={"Purpose": "survey-analysis"})

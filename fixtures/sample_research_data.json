@@ -1,0 +1,93 @@
+{
+  "ConsentVersions": [
+    {
+      "VersionId": "v1.0",
+      "Title": "General Health Research Study 2026",
+      "Purpose": "survey-analysis",
+      "CreatedAt": "2026-01-01T00:00:00Z"
+    },
+    {
+      "VersionId": "v2.0",
+      "Title": "Clinical Observation Protocol",
+      "Purpose": "clinical-observation",
+      "CreatedAt": "2026-06-01T00:00:00Z"
+    }
+  ],
+  "SyntheticParticipants": [
+    {
+      "SubjectId": "synthetic-subject-001",
+      "Purpose": "survey-analysis",
+      "ConsentVersion": "v1.0",
+      "ConsentStatus": "ACTIVE",
+      "ConsentedAt": "2026-06-10T10:00:00Z",
+      "Age": 28,
+      "ZipCode": "10001",
+      "Gender": "M",
+      "ClinicalNotes": "Synthetic record: Normal baseline health metrics.",
+      "TestCase": "VALID_STANDARD"
+    },
+    {
+      "SubjectId": "synthetic-subject-002",
+      "Purpose": "survey-analysis",
+      "ConsentVersion": "v1.0",
+      "ConsentStatus": "WITHDRAWN",
+      "ConsentedAt": "2026-06-12T11:00:00Z",
+      "WithdrawnAt": "2026-11-02T14:30:00Z",
+      "Age": 34,
+      "ZipCode": "10001",
+      "Gender": "F",
+      "ClinicalNotes": "Synthetic record: Revoked consent case.",
+      "TestCase": "T1_WITHDRAWN_CONSENT"
+    },
+    {
+      "SubjectId": "synthetic-subject-003",
+      "Purpose": "clinical-observation",
+      "ConsentVersion": "v2.0",
+      "ConsentStatus": "ACTIVE",
+      "ConsentedAt": "2025-01-01T08:00:00Z",
+      "SubmittedAt": "2025-01-02T09:00:00Z",
+      "Age": 71,
+      "ZipCode": "90210",
+      "Gender": "M",
+      "ClinicalNotes": "Synthetic record: Submitted in 2025 exceeding retention window.",
+      "TestCase": "T4_RETENTION_EXPIRED"
+    },
+    {
+      "SubjectId": "synthetic-subject-004",
+      "Purpose": "survey-analysis",
+      "ConsentVersion": "v1.0",
+      "ConsentStatus": "ACTIVE",
+      "ConsentedAt": "2026-07-01T09:00:00Z",
+      "Age": 28,
+      "ZipCode": "10001",
+      "Gender": "M",
+      "ClinicalNotes": "Synthetic record: Demographic peer for k-anonymity bucket.",
+      "TestCase": "K_ANONYMITY_PEER_A"
+    },
+    {
+      "SubjectId": "synthetic-subject-005",
+      "Purpose": "survey-analysis",
+      "ConsentVersion": "v1.0",
+      "ConsentStatus": "ACTIVE",
+      "ConsentedAt": "2026-07-01T09:00:00Z",
+      "Age": 28,
+      "ZipCode": "10001",
+      "Gender": "M",
+      "ClinicalNotes": "Synthetic record: Demographic peer for k-anonymity bucket.",
+      "TestCase": "K_ANONYMITY_PEER_B"
+    },
+    {
+      "SubjectId": "synthetic-subject-006",
+      "Purpose": "survey-analysis",
+      "ConsentVersion": "v1.0",
+      "ConsentStatus": "ACTIVE",
+      "ConsentedAt": "2026-07-15T11:00:00Z",
+      "Age": 94,
+      "ZipCode": "00501",
+      "Gender": "Other",
+      "ClinicalNotes": "Synthetic record: Rare outlier quasi-identifier combination.",
+      "TestCase": "T5_REID_OUTLIER"
+    }
+  ]
+}
+
