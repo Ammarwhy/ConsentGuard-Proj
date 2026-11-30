@@ -325,3 +325,14 @@ def test_M7_ExportDecisionsAreRecordedAndListed(FreshClient):
     Decisions = Response.json()["Decisions"]
     assert Decisions and Decisions[0]["ActionType"] == "EXPORT"
     assert "RecommendedAction" in Decisions[0]
+
+
+# ---------------------------------------------------------------- Phase 5: reporting and polish
+
+def test_M10_SanitizedReportDownloadsAsCsv(FreshClient):
+    LoginAs(FreshClient, "operator")
+    Response = FreshClient.get("/api/submissions/export.csv", params={"Purpose": "survey-analysis"})
+    assert Response.status_code == 200
+    assert Response.headers["content-type"].startswith("text/csv")
+    assert "attachment" in Response.headers["content-disposition"]
+    assert Response.text.splitlines()[0].startswith("SubmissionId,PseudonymId")
