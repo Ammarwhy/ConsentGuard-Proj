@@ -27,11 +27,27 @@ from app import config
 from app.main import Application
 from scripts.seed import SeedInitialData
 
+CsrfCookieName = "ConsentGuardCsrf"
+
 DemoPasswords = {
     "admin": "AdminPass123",
     "operator": "OperatorPass123",
     "viewer": "ViewerPass123",
 }
+
+
+class CsrfTestClient(TestClient):
+    """TestClient that behaves like the browser UI: it copies the CSRF cookie into the X-CSRF-Token header.
+    A test can still send a wrong token by passing its own X-CSRF-Token header."""
+
+    def request(self, method, url, *args, **kwargs):
+        if method.upper() in ("POST", "PUT", "PATCH", "DELETE"):
+            Token = self.cookies.get(CsrfCookieName)
+            if Token:
+                Headers = dict(kwargs.pop("headers", None) or {})
+                Headers.setdefault("X-CSRF-Token", Token)
+                kwargs["headers"] = Headers
+        return super().request(method, url, *args, **kwargs)
 
 
 def UseFreshDatabase(DbPath):
@@ -53,7 +69,7 @@ def LoginAs(Client, Username):
 def Client(tmp_path_factory):
     """One seeded database and client per test module."""
     PreviousPath = UseFreshDatabase(tmp_path_factory.mktemp("db") / "module.db")
-    with TestClient(Application) as TestCli:
+    with CsrfTestClient(Application) as TestCli:
         yield TestCli
     config.DatabasePath = PreviousPath
 
@@ -62,6 +78,6 @@ def Client(tmp_path_factory):
 def FreshClient(tmp_path):
     """A seeded database and client for a single test (for tests that change or could break shared state)."""
     PreviousPath = UseFreshDatabase(tmp_path / "fresh.db")
-    with TestClient(Application, raise_server_exceptions=False) as TestCli:
+    with CsrfTestClient(Application, raise_server_exceptions=False) as TestCli:
         yield TestCli
     config.DatabasePath = PreviousPath

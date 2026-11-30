@@ -1,11 +1,11 @@
 """
 FastAPI routes (the API / interface layer).
 
-Routes only deal with HTTP: request validation (pydantic schemas), authorization (RequirePermission)
-and responses. Data access lives in app/repo.
+Routes only deal with HTTP: request validation (pydantic schemas), authorization (RequirePermission),
+rate limits and responses. Data access lives in app/repo.
 
 Every database access goes through DbSession, which always closes the connection and rolls back on
-errors, so a failed request can never leave the database locked. Audit events are recorded
+errors, so a failed request can never leave the database locked (bug C1). Audit events are recorded
 after the database transaction has committed.
 """
 
@@ -13,22 +13,35 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 
-from app.api.dependencies import RequireAuthenticatedUser, RequirePermission, SessionCookieName
-from app.api.schemas import ConfigUpdateRequest, UserLoginRequest
+from app.api.dependencies import (
+    CsrfCookieName,
+    GenerateCsrfToken,
+    RequireAuthenticatedUser,
+    RequireCsrf,
+    RequirePermission,
+    SessionCookieName,
+)
+from app.api.ratelimit import ApiLimiter, LoginLimit
+from app.api.schemas import (
+    ConfigUpdateRequest,
+    UserLoginRequest,
+)
 from app.config import Settings
 from app.repo.audit import RecordAuditEvent, VerifyAuditChain
 from app.repo.auth import (
+    ClearFailedLogins,
     CreateUserSession,
     GetUserByUsername,
     HashUserPassword,
     InvalidateUserSession,
     PurgeExpiredSessions,
+    ReserveLoginAttempt,
     VerifyUserPassword,
 )
 from app.repo.database import DbSession
 
-ApiRouter = APIRouter(prefix="/api")
-
+# RequireCsrf runs for every API route; it only checks state-changing methods (bug H2)
+ApiRouter = APIRouter(prefix="/api", dependencies=[Depends(RequireCsrf)])
 
 # Used when a username does not exist, so a failed login takes the same time either way
 # (response timing must not reveal which accounts exist)
@@ -51,7 +64,15 @@ def Fail(StatusCode, ErrorCode, Message):
 # 1. AUTHENTICATION
 
 @ApiRouter.post("/auth/login")
+@ApiLimiter.limit(LoginLimit)
 def LoginUser(request: Request, LoginData: UserLoginRequest, response: Response):
+    # Every attempt is counted before the password is checked, atomically, so parallel guesses cannot
+    # exceed the limit; locked accounts are refused without verifying the password (bug H3)
+    if not ReserveLoginAttempt(LoginData.Username, Settings.LOCKOUT_THRESHOLD, Settings.LOCKOUT_MINUTES):
+        RecordAuditEvent(ActorUsername=LoginData.Username, ActorRole="UNKNOWN", ActionType="LOGIN_LOCKED",
+                         Decision="DENY", DetailsDict={"Reason": "Account temporarily locked after repeated failures"})
+        Fail(status.HTTP_429_TOO_MANY_REQUESTS, "ERR_AUTH_LOCKED", "Too many failed attempts. Try again later.")
+
     UserRow = GetUserByUsername(LoginData.Username)
     PasswordIsValid = VerifyUserPassword(UserRow["PasswordHash"] if UserRow else DummyPasswordHash, LoginData.Password)
 
@@ -60,15 +81,20 @@ def LoginUser(request: Request, LoginData: UserLoginRequest, response: Response)
                          Decision="DENY", DetailsDict={"Reason": "Invalid username or password"})
         Fail(status.HTTP_401_UNAUTHORIZED, "ERR_AUTH_002", "Invalid credentials")
 
+    ClearFailedLogins(LoginData.Username)
     PurgeExpiredSessions()
     SessionToken = CreateUserSession(UserRow["UserId"], SessionDurationHours=Settings.SESSION_HOURS)
+    CsrfToken = GenerateCsrfToken()
+    CookieLifetimeSeconds = Settings.SESSION_HOURS * 3600
 
-    # The cookie expires together with the server-side session
-    response.set_cookie(key=SessionCookieName, value=SessionToken, max_age=Settings.SESSION_HOURS * 3600,
+    # Both cookies expire together with the server-side session (bug L5)
+    response.set_cookie(key=SessionCookieName, value=SessionToken, max_age=CookieLifetimeSeconds,
                         httponly=True, samesite="strict", secure=False)  # secure=True when served over HTTPS
+    response.set_cookie(key=CsrfCookieName, value=CsrfToken, max_age=CookieLifetimeSeconds,
+                        httponly=False, samesite="strict", secure=False)  # readable by our JS for the CSRF header
 
     Audit(UserRow, "LOGIN_SUCCESS", "ALLOW", {"UserId": UserRow["UserId"]})
-    return {"Message": "Login successful", "User": {"Username": UserRow["Username"], "Role": UserRow["Role"]}}
+    return {"Message": "Login successful", "User": {"Username": UserRow["Username"], "Role": UserRow["Role"]}, "CsrfToken": CsrfToken}
 
 
 @ApiRouter.post("/auth/logout")
@@ -77,6 +103,7 @@ def LogoutUser(request: Request, response: Response, ActiveUser=Depends(RequireA
     if SessionToken:
         InvalidateUserSession(SessionToken)
     response.delete_cookie(SessionCookieName)
+    response.delete_cookie(CsrfCookieName)
     Audit(ActiveUser, "LOGOUT", "ALLOW", {"UserId": ActiveUser["UserId"]})
     return {"Message": "Logged out successfully"}
 

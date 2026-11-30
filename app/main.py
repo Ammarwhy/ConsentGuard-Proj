@@ -7,7 +7,11 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from slowapi.errors import RateLimitExceeded
+
 from app.api.routes import ApiRouter
+from app.api.ratelimit import ApiLimiter
+from app.api.bodylimit import BodySizeLimitMiddleware
 from app.repo.database import InitializeDatabase
 
 @asynccontextmanager
@@ -27,6 +31,21 @@ Application = FastAPI(
 
 # Mount API router
 Application.include_router(ApiRouter)
+
+
+# Oversized request bodies are refused before they are read or parsed
+Application.add_middleware(BodySizeLimitMiddleware)
+
+# Rate limiting (bug H3)
+Application.state.limiter = ApiLimiter
+
+
+@Application.exception_handler(RateLimitExceeded)
+async def RateLimitHandler(request: Request, exc: RateLimitExceeded):
+    return JSONResponse(
+        status_code=429,
+        content={"detail": {"ErrorCode": "ERR_RATE_LIMIT", "Message": "Too many requests. Slow down and try again."}}
+    )
 
 
 # Validation errors list the failing fields and why, but never echo the submitted values back

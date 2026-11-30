@@ -65,6 +65,29 @@ def test_C3_ConcurrentAuditWritesKeepTheChainValid(tmp_path):
 
 # ---------------------------------------------------------------- Phase 2: security controls
 
+def test_H2_PostWithoutValidCsrfTokenIsRejected(FreshClient):
+    LoginAs(FreshClient, "admin")
+    Response = FreshClient.post(
+        "/api/config/update",
+        json={"KThreshold": 4},
+        headers={"X-CSRF-Token": "forged-token"},
+    )
+    assert Response.status_code == 403
+    assert Response.json()["detail"]["ErrorCode"] == "ERR_CSRF_001"
+
+
+def test_H3_RepeatedFailedLoginsLockTheAccount(FreshClient):
+    Statuses = [
+        FreshClient.post("/api/auth/login", json={"Username": "admin", "Password": "wrong-password"}).status_code
+        for _ in range(6)
+    ]
+    assert Statuses[:5] == [401] * 5
+    assert Statuses[5] == 429
+    # Even the right password is refused while the account is locked
+    Locked = FreshClient.post("/api/auth/login", json={"Username": "admin", "Password": "AdminPass123"})
+    assert Locked.status_code == 429
+    assert Locked.json()["detail"]["ErrorCode"] == "ERR_AUTH_LOCKED"
+
 
 def test_H4_AppRefusesToStartWithoutSecretKeys(tmp_path):
     Env = {Key: Value for Key, Value in os.environ.items() if Key not in ("FIELD_ENCRYPTION_KEY", "PSEUDONYM_KEY")}
